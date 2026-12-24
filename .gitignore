@@ -33,3 +33,9 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# --- dbt artifacts if run directly (build-marts redirects these under data/) ---
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml

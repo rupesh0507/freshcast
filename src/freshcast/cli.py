@@ -78,6 +78,31 @@ def sample(
     typer.echo(f"manifest : {result.manifest_path}")
 
 
+@app.command("build-marts")
+def build_marts_cmd() -> None:
+    """Build the dbt SQL layer (DuckDB file) from the validated layer and run all dbt tests."""
+    from freshcast.marts.build import InsufficientDiskError, build_marts, write_build_report
+
+    settings = get_settings()
+    try:
+        report = build_marts(settings)
+    except InsufficientDiskError as exc:
+        typer.echo(f"STOPPED: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    paths = write_build_report(report, settings.reports_dir)
+    typer.echo(f"dbt      : {'SUCCESS' if report.success else 'FAILED'} {report.dbt_counts}")
+    typer.echo(f"time     : {report.duration_seconds} s   peak RSS: {report.peak_rss_mb:,.0f} MB")
+    typer.echo(f"database : {report.db_path} ({report.db_size_mb:,.1f} MB)")
+    for table, n in report.row_counts.items():
+        typer.echo(f"  {table:<22}{n:>14,}")
+    for f in report.dbt_failures:
+        typer.echo(f"[{f.status.upper()}] {f.unique_id}: {f.message}")
+    for p in paths:
+        typer.echo(f"report   : {p}")
+    if not report.success:
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def info() -> None:
     """Print the effective configuration (secrets redacted)."""
