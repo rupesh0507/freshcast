@@ -1,0 +1,97 @@
+"""Targets and the method-selection rule (fixed before any Module 3 results were seen).
+
+Targets (unchanged), each in BOTH Test A and Test B:
+  - beats method 2 on WAPE, the 95% CI of the paired difference excluding zero (upper < 0);
+  - bias within +/-5%;
+  - 80% interval coverage between 75% and 85%.
+Selection:
+  1. If some methods meet every target: start from the simplest of them; a more complex one
+     replaces it only if it is CLEARLY better on Test A.
+  2. Otherwise (fallback): among methods with Test A bias within +/-5%, the lowest Test A WAPE;
+     if none qualifies, the lowest Test A WAPE overall. Then the 5% rule on Test A: a more
+     complex method is kept only if it is clearly better than every simpler eligible method;
+     otherwise the best simpler one is taken.
+  CLEARLY better on Test A = paired WAPE difference CI upper bound < 0 AND a relative WAPE
+  reduction of at least 5%.
+Complexity order: 1 < 2 < 3 < 4. Every missed target is recorded.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+ORDER = ("1", "2", "3", "4")
+BIAS_MAX = 0.05
+COVERAGE = (0.75, 0.85)
+MIN_RELATIVE_GAIN = 0.05
+
+
+def targets(summary: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for m, s in summary.items():
+        checks: dict[str, bool] = {}
+        for test in ("A", "B"):
+            diff = s.get("diff_vs_2", {}).get(test)
+            checks[f"beats_method2_{test}"] = bool(diff and m != "2" and diff["ci95_hi"] < 0)
+            checks[f"bias_ok_{test}"] = abs(s[test]["bias"]["value"]) <= BIAS_MAX
+            cov = s[test]["coverage80"]["value"]
+            checks[f"coverage_ok_{test}"] = COVERAGE[0] <= cov <= COVERAGE[1]
+        out[m] = {
+            "checks": checks,
+            "all_met": all(checks.values()),
+            "missed": [k for k, v in checks.items() if not v],
+        }
+    return out
+
+
+def clearly_better(m: str, s: str, wape_a: dict[str, float], pairs_a: dict[str, Any]) -> bool:
+    diff = pairs_a.get(f"{m}-{s}")
+    if diff is None:
+        return False
+    gain = (wape_a[s] - wape_a[m]) / wape_a[s] if wape_a[s] else 0.0
+    return bool(diff["ci95_hi"] < 0 and gain >= MIN_RELATIVE_GAIN)
+
+
+def _apply_simpler_rule(
+    chosen: str,
+    eligible: list[str],
+    wape_a: dict[str, float],
+    pairs_a: dict[str, Any],
+    log: list[str],
+) -> str:
+    while True:
+        simpler = [s for s in eligible if ORDER.index(s) < ORDER.index(chosen)]
+        not_beaten = [s for s in simpler if not clearly_better(chosen, s, wape_a, pairs_a)]
+        if not not_beaten:
+            return chosen
+        best = min(not_beaten, key=lambda s: wape_a[s])
+        log.append(
+            f"method {chosen} is not clearly better than simpler method {best} on Test A "
+            f"(needs CI < 0 and >= 5% relative gain): keep {best}"
+        )
+        chosen = best
+
+
+def select(summary: dict[str, dict[str, Any]], pairs_a: dict[str, Any]) -> dict[str, Any]:
+    t = targets(summary)
+    methods = [m for m in ORDER if m in summary]
+    wape_a = {m: summary[m]["A"]["wape"]["value"] for m in methods}
+    log: list[str] = []
+    met = [m for m in methods if t[m]["all_met"]]
+    if met:
+        path = "all_targets_met"
+        chosen = met[0]
+        for m in met[1:]:
+            if clearly_better(m, chosen, wape_a, pairs_a):
+                log.append(f"method {m} is clearly better than {chosen} on Test A: take {m}")
+                chosen = m
+    else:
+        bias_ok = [m for m in methods if abs(summary[m]["A"]["bias"]["value"]) <= BIAS_MAX]
+        if bias_ok:
+            path, eligible = "fallback_bias_within_5pct", bias_ok
+        else:
+            path, eligible = "fallback_lowest_wape", methods
+        chosen = min(eligible, key=lambda m: wape_a[m])
+        log.append(f"no method meets every target; {path}: lowest Test A WAPE is method {chosen}")
+        chosen = _apply_simpler_rule(chosen, eligible, wape_a, pairs_a, log)
+    return {"selected": chosen, "path": path, "log": log, "targets": t}

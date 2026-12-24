@@ -31,6 +31,7 @@ class Cube:
     stockout: B  # (S, D, H)
     nos: B  # (S, D) "possibly not on sale" label
     discount: npt.NDArray[np.int8]  # (S, D) DISCOUNT_CODES
+    activity: npt.NDArray[np.int8]  # (S, D) activity_flag (known for the day itself)
     meta: dict[str, int] = field(default_factory=dict)
 
     @property
@@ -68,12 +69,14 @@ def load_cube(db: AnalysisDB, series: list[int] | None = None) -> Cube:
 
     nos = np.zeros((n_s, n_d), dtype=bool)
     discount = np.zeros((n_s, n_d), dtype=np.int8)
+    activity = np.zeros((n_s, n_d), dtype=np.int8)
     for batch in db.batches("rec_daily", **_ids(series)):
         si = np.searchsorted(series_ids, batch.column("series_id").to_numpy().astype(np.int64))
         di = batch.column("day_index").to_numpy().astype(np.int64)
         nos[si, di] = batch.column("is_possibly_not_on_sale").to_numpy(zero_copy_only=False)
         codes = [DISCOUNT_CODES.get(s, 3) for s in batch.column("discount_status").to_pylist()]
         discount[si, di] = np.array(codes, dtype=np.int8)
+        activity[si, di] = batch.column("activity_flag").to_numpy().astype(np.int8)
 
     return Cube(
         series_ids=series_ids,
@@ -86,5 +89,6 @@ def load_cube(db: AnalysisDB, series: list[int] | None = None) -> Cube:
         stockout=stockout,
         nos=nos,
         discount=discount,
+        activity=activity,
         meta={"hourly_rows": filled},
     )

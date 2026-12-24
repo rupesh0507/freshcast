@@ -21,6 +21,8 @@ dependencies = [
     "matplotlib>=3.9",
     "holidays==0.111",
     "scipy>=1.13",
+    "lightgbm>=4.5",
+    "pandas>=2.2",
 ]
 
 [project.scripts]
@@ -54,6 +56,7 @@ ignore = ["PLR0913", "PLR0917", "PLR2004", "PLC0415"]  # PLC0415: lazy imports k
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["PLR2004", "S101"]
+"src/freshcast/recovery/lgbm.py" = ["N806"]  # X = feature matrix (ML convention)
 
 [tool.mypy]
 python_version = "3.11"

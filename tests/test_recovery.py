@@ -20,6 +20,14 @@ from tests.factory import make_split_pair
 from tests.marts_helpers import build, failed, validate_rows
 
 FIXED = datetime(2026, 1, 1, tzinfo=UTC)
+TIMING_KEYS = {
+    "run_at_utc",
+    "runtime_seconds",
+    "peak_rss_mb",
+    "code",
+    "train_seconds_chosen",
+    "peak_rss_mb_during_training",
+}  # wall-clock values, not results
 H = N_HOURS
 
 
@@ -72,6 +80,7 @@ def _toy_cube(n_s: int = 3, n_d: int = 20, seed: int = 0) -> Cube:
         stockout=stockout,
         nos=np.zeros((n_s, n_d), dtype=bool),
         discount=np.zeros((n_s, n_d), dtype=np.int8),
+        activity=np.zeros((n_s, n_d), dtype=np.int8),
     )
 
 
@@ -227,7 +236,7 @@ def _close(a: Any, b: Any, path: str = "") -> None:
     if isinstance(a, dict):
         assert set(a) == set(b), path
         for k in a:
-            if k not in ("run_at_utc", "runtime_seconds", "peak_rss_mb", "code"):
+            if k not in TIMING_KEYS:
                 _close(a[k], b[k], f"{path}.{k}")
     elif isinstance(a, list):
         assert len(a) == len(b), path
@@ -243,8 +252,9 @@ def test_evaluate_recovery_end_to_end_and_repeatable(project: Settings) -> None:
     _fixture(project)
     a = run_evaluation(project, now=lambda: FIXED)
     assert a["window"] == "tune"
-    assert a["test_a"]["counts"]["candidate_days"] >= 0
-    assert "1" in a["test_b"]["methods"] and "2" in a["test_b"]["methods"]
+    assert a["results"]["A"]["counts"]["candidate_days"] >= 0
+    assert {"1", "2", "3", "3f", "4"} <= set(a["results"]["B"]["methods"])
+    assert a["selection"]["selected"] in {"1", "2", "3", "4"}
     assert "Check C" in render(a)
     b = run_evaluation(project, now=lambda: FIXED)
     _close(a, b)
@@ -256,5 +266,5 @@ def test_evaluate_refuses_test_window_and_unbuilt_methods(project: Settings) -> 
         run_evaluation(project, window="test")
     with pytest.raises(WindowGuardError):
         run_evaluation(project, final=True)
-    with pytest.raises(ValueError, match="not built"):
-        run_evaluation(project, wanted=("3",))
+    with pytest.raises(ValueError, match="unknown methods"):
+        run_evaluation(project, wanted=("5",))

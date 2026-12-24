@@ -35,6 +35,7 @@ class Estimates:
     lo: F64  # (N,) 80% interval, total day demand
     hi: F64  # (N,)
     info: dict[str, int] = field(default_factory=dict)
+    expected: F64 | None = None  # (N, H) the method's expected demand per hour (all hours)
 
 
 def apply_rules(cases: Cases, raw_hourly: F64, lo: F64, hi: F64, method: str) -> Estimates:
@@ -49,6 +50,27 @@ def apply_rules(cases: Cases, raw_hourly: F64, lo: F64, hi: F64, method: str) ->
 def method_1(cases: Cases) -> Estimates:
     total = cases.observed.sum(axis=1)
     return apply_rules(cases, cases.observed, total, total, "1_observed")
+
+
+def probe_hour(cases: Cases) -> npt.NDArray[np.int64]:
+    """The last available hour before the first unavailable hour (-1 if none). On Test A
+    this is the run-out hour; methods are never told that its sale may be partial."""
+    any_u = cases.unavailable.any(axis=1)
+    first = cases.unavailable.argmax(axis=1)
+    return np.where(any_u & (first >= 1), first - 1, -1).astype(np.int64)
+
+
+def missed_estimate(cases: Cases, est: Estimates) -> F64:
+    """Separate estimate of demand missed in the last in-stock hour before a gap:
+    max(0, expected demand in that hour - observed sales). Kept out of every main metric."""
+    j = probe_hour(cases)
+    out = np.zeros(len(j))
+    if est.expected is None:
+        return out
+    ok = j >= 0
+    rows = np.nonzero(ok)[0]
+    out[rows] = np.maximum(0.0, est.expected[rows, j[rows]] - cases.observed[rows, j[rows]])
+    return out
 
 
 def method_2(cube: Cube, history: HistoryMeans, cases: Cases) -> Estimates:
@@ -87,6 +109,7 @@ def method_2(cube: Cube, history: HistoryMeans, cases: Cases) -> Estimates:
         q_lo, q_hi = np.quantile(totals, INTERVAL)
         lo[i], hi[i] = avail_total + q_lo, avail_total + q_hi
     est = apply_rules(cases, raw, lo, hi, "2_cell_average")
+    est.expected = raw
     est.info = {
         "hours_cell_level": int(level_counts[0]),
         "hours_series_hour_level": int(level_counts[1]),

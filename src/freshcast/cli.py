@@ -120,7 +120,7 @@ def analyse(
 @app.command("evaluate-recovery")
 def evaluate_recovery_cmd(
     window: str = typer.Option("tune", help="Window to evaluate (Test needs --final)."),
-    methods: str = typer.Option("1,2", help="Comma-separated methods."),
+    methods: str = typer.Option("1,2,3,4", help="Comma-separated methods."),
     series_sample: int | None = typer.Option(None, help="Deterministic sample of N series."),
     final: bool = typer.Option(False, help="Final, one-time Test run."),
 ) -> None:

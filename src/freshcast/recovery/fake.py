@@ -301,3 +301,53 @@ def build_check_c(cube: Cube, days: list[int]) -> Cases:
         missed_in_runout=np.zeros(len(si)),
         counts={"real_stockout_days": int(any_flag.sum()), "test_cases": int(ok.sum())},
     )
+
+
+# ---------- Test A sensitivity ----------
+
+
+def trailing_expected(cube: Cube, window: int = 28) -> F64:
+    """Expected day demand = mean OBSERVED daily total over the previous `window` days (as-of)."""
+    tot = cube.sales.sum(axis=2)
+    n_s, n_d = tot.shape
+    csum = np.concatenate([np.zeros((n_s, 1)), np.cumsum(tot, axis=1)], axis=1)
+    out = np.full((n_s, n_d), np.nan)
+    for d in range(1, n_d):
+        lo = max(0, d - window)
+        out[:, d] = (csum[:, d] - csum[:, lo]) / (d - lo)
+    return out
+
+
+def shift_for_runout_share(
+    cube: Cube,
+    expected_day: F64,
+    fit_days: list[int],
+    fit: RFit,
+    target: float,
+    max_days: int = 150_000,
+    seed: int = SEED,
+) -> RFit:
+    """Same sigma, new median, so the expected share of Fit candidate days that run out
+    (P(R <= cumulative day sales / expected)) equals `target`. Bisection on mu, Fit only."""
+    si, di = fully_in_stock(cube, fit_days)
+    e = expected_day[si, di]
+    keep = np.isfinite(e) & (e > 0)
+    si, di, e = si[keep], di[keep], e[keep]
+    if len(si) > max_days:
+        pick = np.sort(np.random.default_rng(seed).choice(len(si), max_days, replace=False))
+        si, di, e = si[pick], di[pick], e[pick]
+    with np.errstate(divide="ignore"):
+        log_total = np.log(cube.sales[si, di, :].sum(axis=1) / e)
+
+    def share(mu: float) -> float:
+        return float(ndtr((log_total - mu) / fit.sigma).mean())
+
+    lo, hi = -6.0, 6.0  # share decreases as mu increases
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if share(mid) > target:
+            lo = mid
+        else:
+            hi = mid
+    mu = (lo + hi) / 2
+    return RFit(mu=mu, sigma=fit.sigma, ks_expected=float("nan"), n_days=len(si))
