@@ -54,6 +54,31 @@ def validate() -> None:
 
 
 @app.command()
+def sample(
+    n_series: int | None = typer.Option(None, help="Number of series (default from settings)."),
+    seed: int | None = typer.Option(None, help="Random seed (default from settings)."),
+) -> None:
+    """Write a fixed-seed sample of complete series (train and eval in separate files)."""
+    from freshcast.sampling.sample import build_sample, comparison_rows
+
+    settings = get_settings()
+    n = n_series if n_series is not None else settings.sample_n_series
+    s = seed if seed is not None else settings.sample_seed
+    result = build_sample(settings, n, s)
+    m = result.manifest
+    typer.echo(f"series   : {m.n_series} of {m.eligible_series} complete (seed={m.seed})")
+    typer.echo(f"keys hash: {m.keys_sha256}")
+    for split, path in m.files.items():
+        typer.echo(f"{split:<5}    : {path} ({m.sample[split].rows:,} rows)")
+    typer.echo(f"{'split':<6}{'metric':<24}{'sample':>12}{'full':>12}")
+    for row in comparison_rows(m):
+        typer.echo(
+            f"{row['split']:<6}{row['metric']:<24}{row['sample']:>12.4f}{row['full']:>12.4f}"
+        )
+    typer.echo(f"manifest : {result.manifest_path}")
+
+
+@app.command()
 def info() -> None:
     """Print the effective configuration (secrets redacted)."""
     settings = get_settings()
