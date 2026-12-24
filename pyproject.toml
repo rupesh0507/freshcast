@@ -1,12 +1,16 @@
 [project]
 name = "freshcast"
 version = "0.1.0"
-description = "FreshCast: censored-demand recovery, forecasting and ordering for fresh retail (Module 1: data foundation)."
+description = "FreshCast: censored-demand recovery, forecasting and ordering for fresh retail."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "Proprietary (code); dataset is CC BY 4.0" }
 dependencies = [
-    "duckdb>=1.1",
+    # DuckDB and dbt are pinned exactly: the SQL layer and its tests depend on their behaviour.
+    "duckdb==2.0.1",
+    "dbt-core==1.12.8",
+    "dbt-duckdb==1.12.0",
+    "psutil>=6.0",
     "pyarrow>=17",
     "huggingface-hub>=0.26",
     "pydantic>=2.8",

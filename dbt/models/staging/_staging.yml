@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: stg_daily
+    description: >
+      Daily rows from both splits. Sales are normalised (not units or money). Raw `discount` is
+      kept unchanged; `discount_clean` is NULL when discount is 0 or above 1, and
+      `discount_status` says why.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["series_id", "dt"]
+      - expression_is_true:
+          arguments:
+            expression: "product_id between 0 and 999"
+      - expression_is_true:
+          arguments:
+            expression: "(discount_status = 'ok') = (discount_clean is not null)"
+      - row_count_equals:
+          arguments:
+            expected: "{{ var('expected_daily_rows') }}"
+    columns:
+      - name: series_id
+        data_tests: [not_null]
+      - name: split
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["train", "eval"]
+      - name: dt
+        data_tests: [not_null]
+      - name: sale_amount
+        description: "Daily sales after the dataset's undisclosed normalisation."
+        data_tests: [not_null]
+      - name: discount
+        description: "Raw value from the source, unchanged (includes 0.0 and > 1)."
+      - name: discount_clean
+        description: "discount when 0 < discount <= 1, else NULL."
+      - name: discount_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ok", "zero", "above_one"]

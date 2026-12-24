@@ -1,0 +1,40 @@
+name: freshcast
+version: "0.2.0"
+config-version: 2
+profile: freshcast
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+analysis-paths: ["analyses"]
+seed-paths: ["seeds"]
+# target/ and logs/ are redirected under data/ by `freshcast build-marts`.
+clean-targets: ["target", "logs"]
+
+flags:
+  send_anonymous_usage_stats: false
+  use_colors: false
+
+vars:
+  # Folder holding validated {train,eval}.parquet. Always passed by `freshcast build-marts`.
+  validated_dir: "../data/validated/c374e85975c82816c495acfa904cc55ab14a47d3"
+  # Exact raw row count (train + eval), read from Parquet metadata by the CLI. null = skip test.
+  expected_daily_rows: null
+  # Reconciliation tolerance: hourly sum vs daily total (Module 1 measured max 1.4e-14).
+  reconcile_abs_tol: 1.0e-9
+  # Daytime window used by stock_hour6_22_cnt (data dictionary: hours 6..21 inclusive).
+  daytime_first_hour: 6
+  daytime_last_hour: 21
+  # Demand-type reliability, fixed before seeing results (see mart_series_profile docs).
+  min_full_instock_days: 14
+  min_nonzero_days: 5
+  # Syntetos-Boylan cut-offs (published constants, not fitted to the data).
+  adi_cutoff: 1.32
+  cv2_cutoff: 0.49
+
+models:
+  freshcast:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

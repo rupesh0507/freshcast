@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     sample_n_series: int = Field(default=500, ge=1)
     sample_seed: int = 42
 
+    dbt_project_dir: Path = Field(
+        default_factory=lambda: Path(__file__).resolve().parents[2] / "dbt",
+        description="dbt project folder (defaults to <repo>/dbt for the editable install).",
+    )
+    min_free_disk_gb: float = Field(default=10.0, ge=0)
+
     log_format: Literal["json", "console"] = "console"
     log_level: str = "INFO"
 
@@ -62,6 +68,15 @@ class Settings(BaseSettings):
     @property
     def duckdb_temp_dir(self) -> Path:
         return self.data_dir / "tmp" / "duckdb"
+
+    @property
+    def marts_dir(self) -> Path:
+        """dbt output: one DuckDB file per dataset revision, plus dbt's target/ and logs/."""
+        return self.data_dir / "marts" / self.hf_revision
+
+    @property
+    def marts_db(self) -> Path:
+        return self.marts_dir / "freshcast.duckdb"
 
     def raw_file(self, split: str) -> Path:
         return self.raw_dir / "data" / f"{split}.parquet"

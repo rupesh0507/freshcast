@@ -1,0 +1,13 @@
+version: 2
+
+sources:
+  - name: validated
+    description: >
+      Module 1 validated layer: typed Parquet, exactly the raw rows, one file per split.
+    meta:
+      external_location: "read_parquet('{{ var('validated_dir') }}/{name}.parquet')"
+    tables:
+      - name: train
+        description: "Train split: 90 days, 2024-03-28 to 2024-06-25."
+      - name: eval
+        description: "Eval split: 7 days, 2024-06-26 to 2024-07-02. Never used for analysis."

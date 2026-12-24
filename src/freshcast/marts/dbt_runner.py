@@ -1,0 +1,102 @@
+"""Run dbt in-process against the FreshCast project with paths and limits from Settings."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+
+from freshcast.config import Settings
+
+TRACKING_ENV = {"DBT_SEND_ANONYMOUS_USAGE_STATS": "False", "DO_NOT_TRACK": "1"}
+
+
+@dataclass(frozen=True)
+class NodeResult:
+    unique_id: str
+    resource_type: str  # "model", "test", "seed", ...
+    status: str  # "success", "pass", "fail", "error", "warn", "skipped"
+    failures: int | None
+    execution_time: float
+    message: str | None
+
+
+@dataclass(frozen=True)
+class DbtRun:
+    success: bool
+    results: list[NodeResult]
+    exception: str | None
+
+
+def dbt_env(settings: Settings) -> dict[str, str]:
+    """Environment consumed by dbt/profiles.yml (absolute paths, so cwd does not matter)."""
+    temp_dir = (settings.marts_dir / "tmp").resolve()
+    return {
+        **TRACKING_ENV,
+        "FRESHCAST_DBT_DB_PATH": settings.marts_db.resolve().as_posix(),
+        "FRESHCAST_DBT_TEMP_DIR": temp_dir.as_posix(),
+        "FRESHCAST_DUCKDB_MEMORY_LIMIT": settings.duckdb_memory_limit,
+        "FRESHCAST_DUCKDB_THREADS": str(settings.duckdb_threads),
+    }
+
+
+def dbt_args(
+    settings: Settings, command: list[str], dbt_vars: dict[str, Any] | None = None
+) -> list[str]:
+    project = settings.dbt_project_dir.resolve()
+    merged = {"validated_dir": settings.validated_dir.resolve().as_posix(), **(dbt_vars or {})}
+    return [
+        *command,
+        "--project-dir",
+        project.as_posix(),
+        "--profiles-dir",
+        project.as_posix(),
+        "--target-path",
+        (settings.marts_dir / "dbt_target").resolve().as_posix(),
+        "--log-path",
+        (settings.marts_dir / "dbt_logs").resolve().as_posix(),
+        "--vars",
+        json.dumps(merged),
+        "--no-use-colors",
+    ]
+
+
+def run_dbt(
+    settings: Settings, command: list[str], dbt_vars: dict[str, Any] | None = None
+) -> DbtRun:
+    """Invoke dbt with tracking off and all output kept under data/marts/<revision>/."""
+    from dbt.cli.main import dbtRunner
+
+    settings.marts_dir.mkdir(parents=True, exist_ok=True)
+    (settings.marts_dir / "tmp").mkdir(parents=True, exist_ok=True)
+    env = dbt_env(settings)
+    saved = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    try:
+        res = dbtRunner().invoke(dbt_args(settings, command, dbt_vars))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    nodes: list[NodeResult] = []
+    for r in getattr(res.result, "results", None) or []:
+        node = r.node
+        nodes.append(
+            NodeResult(
+                unique_id=node.unique_id,
+                resource_type=str(node.resource_type),
+                status=str(r.status),
+                failures=r.failures,
+                execution_time=round(float(r.execution_time or 0.0), 3),
+                message=r.message,
+            )
+        )
+    return DbtRun(
+        success=bool(res.success),
+        results=nodes,
+        exception=None if res.exception is None else str(res.exception),
+    )
