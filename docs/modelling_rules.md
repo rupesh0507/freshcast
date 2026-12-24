@@ -1,7 +1,7 @@
 # Modelling rules (from Module 2 evidence)
 
 These rules come from the train-only stockout analysis. Every number below comes from
-`reports/stockout_analysis.json`, produced by `freshcast analyse` at code commit `281ca6c`
+`reports/stockout_analysis.json`, produced by `freshcast analyse` at code commit `d9f6c9c`
 (dataset revision `c374e85…`) on 2026-12-24. Confidence intervals are 95% cluster-bootstrap
 intervals (2,000 resamples, seed 20261224; clusters are stores unless stated). Eval was never
 read. Sales are normalised, not units or money.
@@ -46,18 +46,33 @@ sales that are a lower bound on demand**.
   - Each cell (series × hour × day type) is weighted by its number of stockout hours.
   - 99.8% of stockout hours had an in-stock match.
   - This ratio compares observed sales. **It does not measure lost demand.**
-- **Q5:** in the 3 hours before a stockout starts, sales are **1.619×** the same hours on
-  stockout-free days of the same day type (CI 1.606–1.631; 1,779,959 episodes; 93.5% of controls
-  matched on discount). The window was fixed in advance; at 1, 2 and 6 hours the ratio is 2.055×,
-  1.738× and 1.452×.
+- **Q5 (corrected for selection bias): stockout days are not shown to be higher-demand days.**
+  A stockout normally starts because the last item was sold, so the hours just before it
+  contain a sale by construction.
+  - **Raw ratio:** sales in the 3 hours before a stockout are 1.619× the same hours on
+    stockout-free days (CI 1.606–1.631; 1,779,959 episodes).
+  - **Null simulation:** constant demand and random stock, with no link between demand and
+    stockout days, produce **0.922–4.719** on the same metric, depending on the hidden item
+    scale (2–100 items per day) and the flag rule. The real value lies inside that range.
+  - **Gap test:** stockouts starting at 14:00 or later, comparing hours 6–9 with control days:
+    **1.220** (CI 1.214–1.225; 1,173,441 episodes). The null produces 1.009–1.431, so this is
+    also inside the range.
+  - **Conditional reading only:** if the true scale is 10 or more items per day, the null gap
+    peaks at 1.148, below the real 1.220, which would suggest a modest genuine early-day lift.
+    At 2–5 items per day the null reaches 1.20–1.43. The scale is hidden by normalisation, so
+    this can't be settled.
 
 **Consequences for Module 3:**
-- **Sell-out days are higher-demand days.** In-stock averages, especially from fully in-stock
-  days, are therefore **biased low** as estimates of demand on days that sell out.
-- **ADI and CV² in `mart_series_profile` share this bias**, because they come from fully
-  in-stock days.
-- **Demand recovery must use the hours before the stockout and the censoring itself**, not just
-  "typical in-stock" levels.
+- **Don't assume** sell-out days are higher-demand days, and don't build a "demand uplift on
+  stockout days" into recovery from the Q5 ratio.
+- **Don't assume the opposite either.** Fully in-stock days *may* understate demand on sell-out
+  days. Treat this as an open risk and measure it in validation: the depletion test (fake
+  stockouts created by real sales) versus the random-time test.
+- **Sales in the hours before a stockout are a valid same-day signal** for that day's level,
+  but they carry the selection described above. Methods that use them must be validated on
+  fake stockouts created by depletion, not only at random times.
+- **ADI and CV² in `mart_series_profile` come from fully in-stock days only.** They describe
+  uncensored days, which may not be representative of sell-out days.
 
 ## 3. Discount
 
@@ -67,7 +82,16 @@ sales that are a lower bound on demand**.
 2. Treat `discount_status = 'zero'` as **"discount unknown / special"**, never as 100% off.
    Include `discount_status` as a feature so models can learn the segment.
 3. Treat `discount_status = 'above_one'` as unknown (NULL). It covers 34 train rows in 6 series.
-4. Handle the **239 series** with any discount = 0 day as a separate segment when checking model
+4. **Discounts above 0 and below 0.2 are not treated as normal discounts.** There are 172 train
+   rows in 75 series (9 products, 4 categories).
+   - `activity_flag` is set on **100%** of them, against 38% for discounts of 0.2–1.
+   - Their mean daily sale is 1.81, against 0.95 for 0.2–1.
+   - **31 of the 75 series (41%) also belong to the discount = 0 segment.**
+
+   **Rule:** add a `discount_status` value `below_0_2`, set `discount_clean` to NULL for these
+   rows, and keep the raw value. With only 172 rows, a price-response curve can't be fitted
+   reliably below 0.2. Implemented in Module 3's staging change.
+5. Handle the **239 series** with any discount = 0 day as a separate segment when checking model
    quality.
 
 **Evidence (Q3, which remains UNRESOLVED):**
