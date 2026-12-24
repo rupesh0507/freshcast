@@ -10,6 +10,8 @@
 -- is analysed separately (n_daytime_hours counts only hours 6..21).
 -- Split boundary: t restarts per split, so no episode spans train -> eval. Episodes touching
 -- the first/last hour of their split are marked left_/right_censored (true length unknown).
+-- Timestamps: start_ts is the START of the first flagged hour; end_ts is the START of the LAST
+-- flagged hour (the episode covers [start_ts, end_ts + 1 hour)).
 with bounds as (
     select split, min(dt) as split_start,
            (date_diff('day', min(dt), max(dt)) + 1) * 24 - 1 as last_t

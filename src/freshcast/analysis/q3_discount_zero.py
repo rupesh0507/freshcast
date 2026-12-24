@@ -25,6 +25,7 @@ def run(db: AnalysisDB, fig_dir: Path) -> dict[str, Any]:
     within = db.columns("q3_discount_zero_within")
     dates = db.rows("q3_discount_zero_dates")[0]
     products = db.rows("q3_products_always_zero")[0]
+    low_bands = db.rows("q3_low_discount")
 
     zero_series = sum(int(c["zero_series"]) for c in cats)
     top_cat = max(cats, key=lambda c: c["zero_series"]) if cats else None
@@ -65,6 +66,7 @@ def run(db: AnalysisDB, fig_dir: Path) -> dict[str, Any]:
             "activity_share_zero_days": within_activity_zero,
             "activity_share_other_days": within_activity_other,
         },
+        "discount_bands": low_bands,
         "checks": checks,
         "patterns_at_or_above_rule": pattern,
         "status": "pattern_found" if pattern else "unresolved",
@@ -182,6 +184,41 @@ def render(r: dict[str, Any]) -> str:
         f"and {pr['products_never_zero']} never. Discount = 0 is therefore tied to particular "
         "store-product series, not to whole products. (Checked because the per-group product "
         "counts above overlap: a product can be zero in one store and never in another.)",
+        "",
+        "Discount bands, including discounts above 0 and below 0.2 (not assumed normal):",
+        "",
+        *fmt.table(
+            [
+                "band",
+                "rows",
+                "series",
+                "stores",
+                "products",
+                "categories",
+                "mean daily sale",
+                "median daily sale",
+                "activity share",
+                "discount range",
+                "series also in discount = 0 segment",
+            ],
+            [
+                [
+                    b["band"],
+                    f"{b['n_rows']:,}",
+                    f"{b['n_series']:,}",
+                    b["n_stores"],
+                    b["n_products"],
+                    b["n_categories"],
+                    fmt.num(b["mean_daily_sale"], 3),
+                    fmt.num(b["median_daily_sale"], 3),
+                    fmt.pct(b["activity_share"]),
+                    f"{b['min_discount']:g}-{b['max_discount']:g}",
+                    f"{b['series_also_in_zero_segment']:,}",
+                ]
+                for b in r["discount_bands"]
+            ],
+        ),
+        "",
         "- Limits: n is small (hundreds of series), so category shares are noisy. Sales are "
         "normalised. Nothing here establishes what the source system meant by 0.",
         "",

@@ -115,6 +115,12 @@ models:
     columns:
       - name: episode_id
         data_tests: [unique, not_null]
+      - name: start_ts
+        description: "Start of the FIRST flagged hour (start_dt + start_hour)."
+      - name: end_ts
+        description: >
+          Start of the LAST flagged hour (end_dt + end_hour), NOT the moment stock returned.
+          The episode covers [start_ts, end_ts + 1 hour).
       - name: series_id
         data_tests:
           - not_null
