@@ -1,0 +1,14 @@
+# Normalise line endings in the repo to LF; check out with LF everywhere
+* text=auto eol=lf
+
+*.py     text eol=lf
+*.toml   text eol=lf
+*.md     text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.json   text eol=lf
+*.ps1    text eol=crlf
+
+# Binary data (should never be committed anyway)
+*.parquet binary
+*.duckdb  binary

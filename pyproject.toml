@@ -1,0 +1,70 @@
+[project]
+name = "freshcast"
+version = "0.1.0"
+description = "FreshCast: censored-demand recovery, forecasting and ordering for fresh retail (Module 1: data foundation)."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = { text = "Proprietary (code); dataset is CC BY 4.0" }
+dependencies = [
+    "duckdb>=1.1",
+    "pyarrow>=17",
+    "huggingface-hub>=0.26",
+    "pydantic>=2.8",
+    "pydantic-settings>=2.4",
+    "structlog>=24.4",
+    "typer>=0.12",
+]
+
+[project.scripts]
+freshcast = "freshcast.cli:app"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.11",
+    "pre-commit>=3.8",
+    "pytest>=8.3",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/freshcast"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PTH", "N", "C4", "PL"]
+ignore = ["PLR0913", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004", "S101"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+packages = ["freshcast"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*", "duckdb"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["freshcast"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
