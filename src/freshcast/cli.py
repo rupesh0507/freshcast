@@ -34,6 +34,26 @@ def download() -> None:
 
 
 @app.command()
+def validate() -> None:
+    """Validate raw data; write JSON + Markdown reports and, if no hard failure, typed Parquet."""
+    from freshcast.validation.models import Status
+    from freshcast.validation.report import write_reports
+    from freshcast.validation.runner import run_validation
+
+    settings = get_settings()
+    report = run_validation(settings)
+    paths = write_reports(report, settings.reports_dir)
+    for r in report.results:
+        if r.status is not Status.PASS:
+            typer.echo(f"[{r.status.value.upper()}] {r.split:<10} {r.name}: {r.message}")
+    typer.echo(f"overall: {report.overall_status.value.upper()}  counts: {report.counts}")
+    for p in paths:
+        typer.echo(f"report : {p}")
+    if report.overall_status is Status.FAIL:
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def info() -> None:
     """Print the effective configuration (secrets redacted)."""
     settings = get_settings()
