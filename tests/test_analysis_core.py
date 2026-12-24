@@ -75,3 +75,12 @@ def test_sql_params_are_validated() -> None:
     assert "0, 1, 22" in sql_text("q1_store_clusters", night=[22, 0, 1], day=[6])
     with pytest.raises(TypeError):
         sql_text("q1_store_clusters", night="1; drop table x", day=[6])
+
+
+def test_modelled_hours_rule_and_committed_decision() -> None:
+    from freshcast.analysis.decisions import MODELLED_HOURS
+    from freshcast.analysis.q1_hours import modelled_hours
+
+    share = dict.fromkeys(range(24), 0.0) | {5: 0.0102, 6: 0.05, 22: 0.0105, 23: 0.0062}
+    assert modelled_hours(share, 0.01) == [5, 6, 22]
+    assert tuple(range(5, 23)) == MODELLED_HOURS
