@@ -42,7 +42,12 @@ These rules apply to every contributor, human or AI. Read the README first.
   or above 85%.
 - CI uses synthetic fixtures (`tests/factory.py`) only and must never download the dataset.
 
-## Before you commit
+## Every commit goes through the gate
 ```bash
-uv run ruff check src tests && uv run ruff format --check src tests && uv run mypy && uv run pytest
+uv run python scripts/gate.py --commit "your message"   # or without --commit to only check
 ```
+`scripts/gate.py` runs ruff (lint and format), strict mypy, pytest with coverage, the
+validation coverage gate (>= 85%) and the data/secret guard. It stops at the first failure and
+commits only if every step passes. **Never commit any other way**: an earlier commit slipped
+through with failing tests because pytest output was piped through `tail`, which hid its exit
+code.

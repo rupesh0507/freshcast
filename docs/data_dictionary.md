@@ -5,6 +5,12 @@
 - **Splits:** `train` has 4,500,000 rows (90 days, 2024-03-28 → 2024-06-25). `eval` has 350,000 rows
   (7 days, 2024-06-26 → 2024-07-02). Both contain the same 50,000 series across 898 stores,
   865 products and 18 cities. These row counts match the dataset card exactly.
+- **Products: 865 (used throughout).** The data has 865 distinct `product_id` values (0–864,
+  contiguous, all with sales), and the dataset card says 865. The paper's abstract
+  (arXiv:2505.16319, all versions v1–v6) says "863 perishable SKUs". Nothing in the data explains
+  the difference of 2, so we use the measured 865 and note the paper's figure here.
+- **`management_group_id` belongs to products**, not stores: each product and each first-level
+  category maps to exactly one of 7 groups, while 897 of 898 stores carry several.
 
 **Where the numbers come from.** Ranges and rates marked *(report)* come from
 `reports/validation_latest.json`, produced at code commit `49951fd` on 2026-12-24. Figures marked
