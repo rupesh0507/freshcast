@@ -91,20 +91,30 @@ matches the card's "approximately 20%" stockout figure.
    sale > 0). The flag most likely means the item was out of stock *for part of the hour*. Module 2
    must not assume an out-of-stock hour has zero sales.
 3. **Night hours are often flagged out of stock.** 34.90% of hours 0–5 and 22–23 in train are
-   flagged 1 *(ad hoc)*. These hours fall outside `stock_hour6_22_cnt`. It's unclear whether they
-   mean stores are closed or genuine stockouts.
+   flagged 1 *(ad hoc)*. These hours fall outside `stock_hour6_22_cnt`. **Module 2 (Q1):** the
+   evidence fits evening stockouts carried through to the morning restock, not closed stores.
+   Episodes most often start at 17:00 and end at 05:00, and 0 of 898 stores have nearly all
+   series flagged at night. Hours 5–22 are modelled (see docs/modelling_rules.md).
 4. **`discount == 0.0` (warning).** This occurs in 16,039 train rows across 239 series, and 114 of
    those series are 0.0 on every day. Eval has 1,300 rows *(report + ad hoc)*. The mean
    `sale_amount` on these rows is **14.48, against 0.95** for all other rows *(ad hoc)*. That rules
    out "free" (100% off) as an explanation. **The meaning of 0.0 is unresolved.** It may be a
-   missing-value code. The rows are kept unchanged.
+   missing-value code. The rows are kept unchanged. **Module 2 (Q3), still unresolved:**
+   - 114 series are 0 every day. They fall in a single category and 2 products.
+   - Within mixed series, zero days sell about 33× more, and `activity_flag` is set on only
+     2.1% of them.
+   - No product is 0 everywhere.
+   - `discount_clean` is NULL for these rows.
 5. **`discount > 1` (warning).** There are 34 train rows across 6 series, max 1.088 *(report +
    ad hoc)*. That would mean a price increase. Unresolved, and kept unchanged.
 6. **Type width.** `hours_stock_status` is stored as `list<int64>`, while the card says
    `Sequence(int32)` *(report, warning)*. The validated layer casts it to `INTEGER[]` only after
    every value has been confirmed to be 0 or 1.
 7. **`holiday_flag` is set on 34.4% of train rows** *(ad hoc)*. That's high for public holidays,
-   so it may include weekends or local events. Unresolved.
+   so it may include weekends or local events. **Module 2 (Q2):** it is constant per date and
+   flags 31 of 90 train dates. "Weekends + official 2024 holidays" gives 32; the only
+   disagreement is 7 April, a make-up workday the data treats as a workday. The make-up days
+   28 April and 11 May are still flagged as holidays.
 8. **Eval is a different season.** Eval (late June to early July) is warmer and drier than train,
    and has higher mean sales (1.19 vs 1.00) *(report)*. Keep this in mind when judging forecasts.
 9. **No gaps or anomalies were found** in dates, null values, duplicate keys, negative sales,

@@ -38,15 +38,16 @@ jobs:
           fi
 
       - name: Ruff lint
-        run: uv run ruff check src tests
+        run: uv run ruff check src tests scripts
 
       - name: Ruff format check
-        run: uv run ruff format --check src tests
+        run: uv run ruff format --check src tests scripts
 
       - name: Mypy (strict)
         run: uv run mypy
 
       # Tests use tiny synthetic fixtures only; the full dataset is never downloaded in CI.
+      # They build the whole dbt project (all models and dbt tests) on those fixtures.
       - name: Pytest with coverage
         run: uv run pytest --cov=freshcast --cov-report=term-missing
 

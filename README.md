@@ -3,8 +3,11 @@
 FreshCast is a platform for fresh retail that recovers demand hidden by stockouts, forecasts
 demand and recommends order quantities.
 
-**This repository currently contains Module 1 only:** the project foundation, data ingestion and
-data validation. There are no models, API endpoints or UI yet.
+**This repository currently contains Modules 1 and 2:**
+- **Module 1:** the project foundation, data ingestion and data validation.
+- **Module 2:** a dbt SQL analytics layer and a train-only stockout analysis.
+
+There are no demand-recovery or forecasting models, API endpoints or UI yet.
 
 ## Dataset and licence
 
@@ -52,6 +55,11 @@ uv run pre-commit install    # optional, for contributors
 uv run freshcast download    # ~115 MB, pinned revision -> data/raw/<rev>/ + manifest.json
 uv run freshcast validate    # all checks -> reports/ ; typed Parquet -> data/validated/<rev>/
 uv run freshcast sample      # 500 complete series, seed 42 -> data/sample/<rev>/
+
+# Module 2
+uv run freshcast build-marts     # dbt build -> data/marts/<rev>/freshcast.duckdb (+ all dbt tests)
+uv run freshcast check-episodes  # independent Python re-check of stockout episodes vs SQL
+uv run freshcast analyse         # train-only analysis -> reports/stockout_analysis.{md,json}
 ```
 
 You can rerun any of these commands safely. Outputs are overwritten atomically and never
@@ -70,6 +78,19 @@ appended to.
   so file order can't change the result. It writes train and eval to **separate** files and
   saves a manifest that compares the sample with the full data on average sales, zero-sales rate
   and stockout rate.
+
+- **`build-marts`** first checks free disk space, and stops with exit code 2 if it is below
+  `FRESHCAST_MIN_FREE_DISK_GB`. It then runs `dbt build` against the validated layer.
+  - It builds into a fresh database file and renames it into place only on success. A failed
+    build is kept as `freshcast.failed.duckdb`, and the old database is removed.
+  - It writes `reports/build_marts_<ts>.json` and `build_marts_latest.json`, with time, peak
+    memory, file size, row counts, dbt test results and rebuild fingerprints.
+- **`check-episodes`** rebuilds stockout episodes for 200 random series (fixed seed) plus the 20
+  with the longest episodes. It uses plain Python on the raw files and requires an exact match
+  with the SQL table.
+- **`analyse`** answers the seven stockout questions on **train data only**, with charts and
+  cluster-bootstrap 95% intervals. `--only q1,q4` runs a subset. The modelling decisions it
+  supports are in [docs/modelling_rules.md](docs/modelling_rules.md).
 
 `uv run freshcast info` prints the effective settings, with secrets redacted. You can override
 any setting with a `FRESHCAST_*` environment variable or in `.env`.
@@ -153,4 +174,6 @@ runs on Ubuntu and Windows and never downloads the dataset.
 
 - [Data dictionary](docs/data_dictionary.md): columns, types, units, stock-flag evidence, open questions
 - [ADR 0001: DuckDB for analysis, PostgreSQL for serving](docs/adr/0001-duckdb-for-analysis-postgres-for-serving.md)
+- [ADR 0002: dbt for the SQL layer](docs/adr/0002-dbt-for-sql-layer.md)
+- [Modelling rules](docs/modelling_rules.md): hours to model, censored sales, discount, day type, series labels
 - [CLAUDE.md](CLAUDE.md): project rules for contributors and AI assistants
