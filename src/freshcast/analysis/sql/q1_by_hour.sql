@@ -3,7 +3,8 @@ select
     hour,
     count(*) as n_hours,
     avg(is_stockout::int) as flag_rate,
-    sum(sale) as total_sale,
+    -- exact decimal accumulation: parallel float sums vary in the last digits between runs
+    sum(sale::decimal(38, 12))::double as total_sale,
     count(*) filter (where not is_stockout) as n_in_stock,
     avg(sale) filter (where not is_stockout) as mean_sale_in_stock,
     avg(sale) filter (where is_stockout) as mean_sale_stockout,
