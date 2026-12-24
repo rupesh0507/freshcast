@@ -74,3 +74,26 @@ def test_peak_rss_sampler() -> None:
         blob = bytearray(50 * 2**20)
         assert get() > 0
     del blob
+
+
+def test_rebuild_replaces_file_without_growth(validated: Settings) -> None:
+    first = build_marts(validated, now=lambda: FIXED)
+    second = build_marts(validated, now=lambda: FIXED)
+    assert first.success and second.success
+    assert second.db_size_mb <= first.db_size_mb * 1.05  # fresh file each time, no doubling
+    leftovers = sorted(p.name for p in validated.marts_dir.glob("freshcast.*.duckdb"))
+    assert leftovers == []
+    assert validated.marts_db.exists()
+
+
+def test_failed_build_removes_stale_db_and_keeps_failed_copy(project: Settings) -> None:
+    train, evl = make_split_pair()
+    validate_rows(project, train, evl)
+    assert build_marts(project, now=lambda: FIXED).success
+    train[0]["city_id"] = 99  # store in two cities -> unique_dim_store_store_id fails
+    validate_rows(project, train, evl)
+    report = build_marts(project, now=lambda: FIXED)
+    assert not report.success
+    assert any("unique_dim_store" in f.unique_id for f in report.dbt_failures)
+    assert not project.marts_db.exists()
+    assert (project.marts_dir / "freshcast.failed.duckdb").exists()

@@ -138,6 +138,11 @@ def episode_summary(con: duckdb.DuckDBPyConnection) -> dict[str, Any]:
     return out
 
 
+def _remove_db(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    path.with_name(path.name + ".wal").unlink(missing_ok=True)
+
+
 def _versions() -> dict[str, str]:
     from importlib.metadata import version
 
@@ -153,15 +158,19 @@ def build_marts(
     run_at = now()
     log.info("build_marts.start", expected_daily_rows=expected, free_disk_gb=round(free, 1))
     started = time.perf_counter()
+    # Build into a fresh file, then rename: no stale tables, honest file size, and readers
+    # never see a half-built database.
+    building = settings.marts_dir / "freshcast.building.duckdb"
+    _remove_db(building)
     with peak_rss() as get_peak:
-        run = run_dbt(settings, ["build"], {"expected_daily_rows": expected})
+        run = run_dbt(settings, ["build"], {"expected_daily_rows": expected}, db_path=building)
         duration = time.perf_counter() - started
         peak = get_peak()
 
     row_counts: dict[str, int] = {}
     prints: dict[str, Fingerprint] = {}
     episodes: dict[str, Any] = {}
-    db = settings.marts_db
+    db = building
     if db.exists():
         con = duckdb.connect(db.as_posix(), read_only=True)
         try:
@@ -179,6 +188,21 @@ def build_marts(
                 episodes = episode_summary(con)
         finally:
             con.close()
+
+    final = settings.marts_db
+    if run.success:
+        _remove_db(final)
+        building.replace(final)
+        db = final
+    else:
+        # A failed build must not leave an older database looking current.
+        failed_db = settings.marts_dir / "freshcast.failed.duckdb"
+        _remove_db(failed_db)
+        if building.exists():
+            building.replace(failed_db)
+        _remove_db(final)
+        db = failed_db
+        log.error("build_marts.failed", kept_for_inspection=failed_db.as_posix())
 
     counts: dict[str, int] = {}
     for n in run.results:

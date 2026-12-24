@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from freshcast.config import Settings
@@ -29,12 +30,12 @@ class DbtRun:
     exception: str | None
 
 
-def dbt_env(settings: Settings) -> dict[str, str]:
+def dbt_env(settings: Settings, db_path: Path | None = None) -> dict[str, str]:
     """Environment consumed by dbt/profiles.yml (absolute paths, so cwd does not matter)."""
     temp_dir = (settings.marts_dir / "tmp").resolve()
     return {
         **TRACKING_ENV,
-        "FRESHCAST_DBT_DB_PATH": settings.marts_db.resolve().as_posix(),
+        "FRESHCAST_DBT_DB_PATH": (db_path or settings.marts_db).resolve().as_posix(),
         "FRESHCAST_DBT_TEMP_DIR": temp_dir.as_posix(),
         "FRESHCAST_DUCKDB_MEMORY_LIMIT": settings.duckdb_memory_limit,
         "FRESHCAST_DUCKDB_THREADS": str(settings.duckdb_threads),
@@ -77,14 +78,17 @@ def _release_duckdb() -> None:
 
 
 def run_dbt(
-    settings: Settings, command: list[str], dbt_vars: dict[str, Any] | None = None
+    settings: Settings,
+    command: list[str],
+    dbt_vars: dict[str, Any] | None = None,
+    db_path: Path | None = None,
 ) -> DbtRun:
     """Invoke dbt with tracking off and all output kept under data/marts/<revision>/."""
     from dbt.cli.main import dbtRunner
 
     settings.marts_dir.mkdir(parents=True, exist_ok=True)
     (settings.marts_dir / "tmp").mkdir(parents=True, exist_ok=True)
-    env = dbt_env(settings)
+    env = dbt_env(settings, db_path)
     saved = {k: os.environ.get(k) for k in env}
     os.environ.update(env)
     try:
