@@ -31,6 +31,8 @@ vars:
   # Syntetos-Boylan cut-offs (published constants, not fitted to the data).
   adi_cutoff: 1.32
   cv2_cutoff: 0.49
+  # "Possibly not on sale": consecutive fully out-of-stock days (daytime), fixed in advance.
+  nos_min_full_days: 7
 
 models:
   freshcast:
@@ -40,3 +42,7 @@ models:
       +materialized: table
     marts:
       +materialized: table
+    analysis:
+      +materialized: view
+      ana_nos_day:
+        +materialized: table

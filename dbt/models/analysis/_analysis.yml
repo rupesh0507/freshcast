@@ -1,0 +1,20 @@
+version: 2
+
+models:
+  - name: ana_nos_day
+    description: >
+      Days labelled "possibly not on sale" (train only): runs of >= nos_min_full_days
+      consecutive days with all daytime hours 6..21 out of stock. A label, not proof.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["series_id", "dt"]
+      - expression_is_true:
+          arguments:
+            expression: "run_days >= {{ var('nos_min_full_days') }}"
+  - name: ana_hour
+    description: "Train-only hourly rows with daily attributes and the NOS label."
+    data_tests:
+      - row_count_equals:
+          arguments:
+            expected: "(select count(*) from {{ ref('fct_series_hour') }} where split = 'train')"

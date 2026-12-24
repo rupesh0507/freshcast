@@ -103,6 +103,20 @@ def build_marts_cmd() -> None:
         raise typer.Exit(code=1)
 
 
+@app.command()
+def analyse(
+    only: str | None = typer.Option(None, help="Comma-separated questions, e.g. q1,q4."),
+) -> None:
+    """Answer the stockout questions on TRAIN data; write reports/stockout_analysis.md."""
+    from freshcast.analysis.run import run_analysis, write_analysis
+
+    settings = get_settings()
+    selected = [q.strip() for q in only.split(",")] if only else None
+    payload = run_analysis(settings, selected)
+    for p in write_analysis(payload, settings.reports_dir):
+        typer.echo(f"report : {p}")
+
+
 @app.command("check-episodes")
 def check_episodes_cmd(
     n_random: int = typer.Option(200, help="Randomly chosen series (fixed seed)."),
