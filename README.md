@@ -1,3 +1,145 @@
 # FreshCast
 
-Module 1: data foundation. Full documentation is added in the docs step.
+FreshCast is a platform for fresh retail that recovers demand hidden by stockouts, forecasts
+demand and recommends order quantities.
+
+**This repository currently contains Module 1 only:** the project foundation, data ingestion and
+data validation. There are no models, API endpoints or UI yet.
+
+## Dataset and licence
+
+FreshCast uses **FreshRetailNet-50K** by Dingdong Inc., published on Hugging Face as
+[`Dingdong-Inc/FreshRetailNet-50K`](https://huggingface.co/datasets/Dingdong-Inc/FreshRetailNet-50K)
+under the **Creative Commons Attribution 4.0 (CC BY 4.0)** licence.
+
+> Wang et al. (2025). *FreshRetailNet-50K: A Stockout-Annotated Censored Demand Dataset for
+> Latent Demand Recovery and Forecasting in Fresh Retail.* arXiv:2505.16319.
+
+All credit for the data belongs to the dataset authors. This repository never stores or
+redistributes the data. You download it yourself, and the download is pinned to dataset commit
+`c374e85975c82816c495acfa904cc55ab14a47d3`.
+
+> [!IMPORTANT]
+> **Sales values are normalised. They are not real units and not money.** The dataset card says
+> `sale_amount` and `hours_sale` were "multiplied by a specific coefficient", and that coefficient
+> is not published. Treat sales as relative quantities only. Never present them as item counts or
+> currency.
+
+## Prerequisites
+
+| Tool | Needed for | Install (Windows) |
+|---|---|---|
+| [uv](https://docs.astral.sh/uv/) | Python 3.11, dependencies and running commands | `winget install astral-sh.uv` |
+| Git | cloning | `winget install Git.Git` |
+| Docker Desktop | PostgreSQL only (optional in Module 1) | <https://www.docker.com/products/docker-desktop/> |
+
+uv installs the right Python for you, so you don't need a system Python. After installing tools
+with winget, restart your terminal or VS Code so the new `PATH` takes effect.
+
+## Setup from a clean clone
+
+```bash
+git clone <repo-url> freshcast
+cd freshcast
+uv sync                      # installs Python 3.11 + locked dependencies into .venv
+cp .env.example .env         # PowerShell: Copy-Item .env.example .env
+uv run pre-commit install    # optional, for contributors
+```
+
+## Run the pipeline
+
+```bash
+uv run freshcast download    # ~115 MB, pinned revision -> data/raw/<rev>/ + manifest.json
+uv run freshcast validate    # all checks -> reports/ ; typed Parquet -> data/validated/<rev>/
+uv run freshcast sample      # 500 complete series, seed 42 -> data/sample/<rev>/
+```
+
+You can rerun any of these commands safely. Outputs are overwritten atomically and never
+appended to.
+
+- **`download`** checks each file's SHA-256 against the hash published on the Hub and reads row
+  counts from the Parquet metadata. It writes `manifest.json` containing the revision, hashes,
+  row counts and download/verification times. If the hashes still match, a rerun downloads
+  nothing.
+- **`validate`** exits with code **1** if any *hard* check fails. In that case it does **not**
+  write the validated layer, and it deletes stale validated files left by an earlier run. Warnings
+  are reported but don't block anything. Each run writes
+  `reports/validation_<UTC timestamp>.{json,md}` and `reports/validation_latest.{json,md}`.
+  Every report records the dataset revision and the code commit.
+- **`sample`** accepts `--n-series N --seed S`. Before the seeded draw, it sorts the series keys,
+  so file order can't change the result. It writes train and eval to **separate** files and
+  saves a manifest that compares the sample with the full data on average sales, zero-sales rate
+  and stockout rate.
+
+`uv run freshcast info` prints the effective settings, with secrets redacted. You can override
+any setting with a `FRESHCAST_*` environment variable or in `.env`.
+
+## PostgreSQL (serving layer, used from Module 2)
+
+```bash
+docker compose up -d --wait   # postgres:16, bound to 127.0.0.1 only, with a pg_isready health check
+docker compose ps
+```
+
+Module 1 doesn't use Postgres yet. It is set up now so later modules have a serving database.
+Heavy analysis runs on Parquet + DuckDB (see
+[ADR 0001](docs/adr/0001-duckdb-for-analysis-postgres-for-serving.md)).
+
+## Data layout (never committed)
+
+```
+data/
+  raw/<rev>/data/{train,eval}.parquet   unchanged files from the Hub + README.md + manifest.json
+  validated/<rev>/{train,eval}.parquet  same rows, explicit types (dt -> DATE), sorted by series/date
+  sample/<rev>/{train,eval}.parquet     dev sample of complete series + sample_manifest.json
+  tmp/duckdb/                           DuckDB spill directory
+reports/                                validation reports (JSON + Markdown)
+```
+
+Train and eval are stored, validated and sampled separately, which prevents leakage between
+them. Validation fails hard if the two splits share any date or any store-product-date key.
+
+## Validation checks
+
+| Hard failure (blocks the validated layer) | Warning (reported only) |
+|---|---|
+| Schema: columns, order and type family match the card | Integer width differs from the card |
+| Dates are unparseable | Nulls in covariates |
+| Nulls in key, sales or stock columns | Missing days inside a series |
+| Duplicate (store, product, date) keys | Hourly sales sum ≠ daily total (abs tol 1e-3) |
+| Hourly arrays don't have exactly 24 non-null values | Stock flags disagree with `stock_hour6_22_cnt` |
+| Negative or non-finite sales | Meaning of the stock flag can't be resolved |
+| Stock flags outside {0,1}, or daytime count outside [0,17] | Discount outside (0, 1] |
+| Train and eval share a date or key (leakage) | Impossible weather values |
+| | A store linked to more than one city |
+| | A product linked to more than one category path |
+| | Eval doesn't start the day after train ends |
+| | Train and eval contain different series |
+
+Validation never drops or fixes rows. The validated layer has exactly the raw row count, and the
+writer checks that row count before it renames the file into place.
+
+## Memory
+
+Every query runs in DuckDB directly over the Parquet files. DuckDB is capped at
+`FRESHCAST_DUCKDB_MEMORY_LIMIT` (default `4GB`) and spills to `data/tmp/duckdb`, so nothing is
+loaded into pandas. A measured full `validate` run peaked at about **3.3 GB** RSS on a
+16 GB laptop.
+
+## Development
+
+```bash
+uv run ruff check src tests && uv run ruff format --check src tests
+uv run mypy                                   # strict
+uv run pytest --cov=freshcast
+uv run coverage report --include="src/freshcast/validation/*" --fail-under=85
+```
+
+Tests use small synthetic fixtures (`tests/factory.py`) that mirror the real Arrow schema. CI
+runs on Ubuntu and Windows and never downloads the dataset.
+
+## Documentation
+
+- [Data dictionary](docs/data_dictionary.md): columns, types, units, stock-flag evidence, open questions
+- [ADR 0001: DuckDB for analysis, PostgreSQL for serving](docs/adr/0001-duckdb-for-analysis-postgres-for-serving.md)
+- [CLAUDE.md](CLAUDE.md): project rules for contributors and AI assistants

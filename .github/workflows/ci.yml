@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python and dependencies (from lockfile)
+        run: |
+          uv python install 3.11
+          uv sync --locked
+
+      - name: Guard - no data or secrets tracked
+        shell: bash
+        run: |
+          if git ls-files | grep -E '\.(parquet|duckdb|csv)$|^data/|^reports/|(^|/)\.env$'; then
+            echo "Data or secret files are tracked by git" >&2
+            exit 1
+          fi
+
+      - name: Ruff lint
+        run: uv run ruff check src tests
+
+      - name: Ruff format check
+        run: uv run ruff format --check src tests
+
+      - name: Mypy (strict)
+        run: uv run mypy
+
+      # Tests use tiny synthetic fixtures only; the full dataset is never downloaded in CI.
+      - name: Pytest with coverage
+        run: uv run pytest --cov=freshcast --cov-report=term-missing
+
+      - name: Coverage gate on validation code (>= 85%)
+        run: uv run coverage report --include="src/freshcast/validation/*" --fail-under=85
+
+  compose:
+    name: postgres health check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start Postgres and wait for healthy
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait --wait-timeout 90
+          docker compose ps
+          docker inspect --format '{{.State.Health.Status}}' freshcast-postgres
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

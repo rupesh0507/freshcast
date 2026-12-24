@@ -1,0 +1,39 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: [--maxkb=500]
+
+  # Ruff and mypy run from the uv lockfile so hook versions match CI exactly.
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check (via uv)
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format (via uv)
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy (strict, via uv)
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: no-data-or-secrets
+        name: block data files and .env
+        entry: data files and secrets must never be committed
+        language: fail
+        files: '(\.(parquet|duckdb|csv)$|^data/|^reports/|(^|/)\.env$)'
