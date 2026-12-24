@@ -81,6 +81,14 @@ docker compose up -d --wait   # postgres:16, bound to 127.0.0.1 only, with a pg_
 docker compose ps
 ```
 
+`.env` must set `POSTGRES_PASSWORD`, so replace the placeholder with a strong local password.
+`.env` is gitignored.
+
+> **Verified 2026-12-24** on Windows 11 with Docker 29.10.2 / Compose v5.8.1. The container
+> reached `healthy`, ran a SQL query and returned PostgreSQL 16.16. The only host listener was
+> `127.0.0.1:5432`, and connections through the Wi-Fi and all other non-loopback addresses were
+> refused. After `docker compose restart postgres` it became `healthy` again in about 4 s.
+
 Module 1 doesn't use Postgres yet. It is set up now so later modules have a serving database.
 Heavy analysis runs on Parquet + DuckDB (see
 [ADR 0001](docs/adr/0001-duckdb-for-analysis-postgres-for-serving.md)).
