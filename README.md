@@ -146,6 +146,9 @@ uv run coverage report --include="src/freshcast/validation/*" --fail-under=85
 Tests use small synthetic fixtures (`tests/factory.py`) that mirror the real Arrow schema. CI
 runs on Ubuntu and Windows and never downloads the dataset.
 
+> **CI verified 2026-12-24:** GitHub Actions passed all three jobs on commit `ca5d663`:
+> `test (ubuntu-latest)`, `test (windows-latest)` and `postgres health check`.
+
 ## Documentation
 
 - [Data dictionary](docs/data_dictionary.md): columns, types, units, stock-flag evidence, open questions
