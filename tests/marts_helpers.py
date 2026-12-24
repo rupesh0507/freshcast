@@ -23,7 +23,8 @@ def validate_rows(settings: Settings, train: list[Row], evl: list[Row]) -> None:
 
 
 def build(settings: Settings, select: str | None = None, **dbt_vars: Any) -> DbtRun:
-    cmd = ["build"] + (["--select", select] if select else [])
+    # cautious: a partial build only runs tests whose parents were ALL selected.
+    cmd = ["build"] + (["--select", select, "--indirect-selection", "cautious"] if select else [])
     return run_dbt(settings, cmd, dbt_vars)
 
 

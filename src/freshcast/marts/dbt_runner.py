@@ -62,6 +62,20 @@ def dbt_args(
     ]
 
 
+def _release_duckdb() -> None:
+    """Close the DuckDB instance dbt-duckdb caches per process.
+
+    Otherwise any later connection to the same file with other settings (our own queries,
+    a second dbt run with different limits) fails with "different configuration".
+    """
+    from dbt.adapters.duckdb.connections import DuckDBConnectionManager as Mgr
+
+    with Mgr._LOCK:
+        if Mgr._ENV is not None:
+            Mgr._ENV.close()  # type: ignore[no-untyped-call]  # dbt-duckdb is untyped
+            Mgr._ENV = None
+
+
 def run_dbt(
     settings: Settings, command: list[str], dbt_vars: dict[str, Any] | None = None
 ) -> DbtRun:
@@ -76,6 +90,7 @@ def run_dbt(
     try:
         res = dbtRunner().invoke(dbt_args(settings, command, dbt_vars))
     finally:
+        _release_duckdb()
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
