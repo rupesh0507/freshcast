@@ -1,0 +1,97 @@
+version: 2
+
+models:
+  - name: fct_series_hour
+    description: >
+      One row per series x date x hour for both splits (24 x stg_daily). Ordered by series_id,
+      dt, hour. `sale` is normalised. In a stockout hour, `sale` is a LOWER BOUND on demand,
+      never true zero demand; 2.92% of daytime stockout hours in train still record sales.
+    data_tests:
+      - hourly_grain_complete
+      - expression_is_true:
+          arguments:
+            expression: "is_censored = is_stockout"
+    columns:
+      - name: series_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_series')
+                field: series_id
+      - name: split
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["train", "eval"]
+      - name: dt
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: dt
+      - name: hour
+        description: "Hour of day 0..23; hour h covers [h:00, h+1:00)."
+        data_tests: [not_null]
+      - name: sale
+        data_tests: [not_null]
+      - name: is_stockout
+        description: "hours_stock_status == 1 (out of stock for at least part of the hour)."
+        data_tests: [not_null]
+      - name: is_censored
+        description: "True when observed sale is only a lower bound on demand. Currently = is_stockout."
+        data_tests: [not_null]
+
+  - name: dim_date
+    description: "One row per date in the data. holiday_flag_consistent says whether all rows agree."
+    columns:
+      - name: dt
+        data_tests: [unique, not_null]
+      - name: split
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["train", "eval"]
+      - name: n_splits
+        description: "Must be 1: a date never belongs to both splits."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1]
+                quote: false
+
+  - name: dim_store
+    description: "One row per store with its single city."
+    columns:
+      - name: store_id
+        data_tests: [unique, not_null]
+      - name: city_id
+        data_tests: [not_null]
+
+  - name: dim_product
+    description: "One row per product with management group and category path."
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+
+  - name: dim_series
+    description: "One row per store-product series; series_id = store_id * 1000 + product_id."
+    columns:
+      - name: series_id
+        data_tests: [unique, not_null]
+      - name: store_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_store')
+                field: store_id
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_id

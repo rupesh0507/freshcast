@@ -1,5 +1,8 @@
 # All values come from environment variables set by `freshcast build-marts`.
 # No secrets live here: DuckDB is a local file.
+#
+# Limits go in `config_options` (applied once when the database opens), NOT `settings`
+# (re-applied on every cursor): DuckDB refuses to change temp_directory after it has spilled.
 freshcast:
   target: local
   outputs:
@@ -7,9 +10,10 @@ freshcast:
       type: duckdb
       path: "{{ env_var('FRESHCAST_DBT_DB_PATH') }}"
       threads: 1 # one dbt thread; DuckDB parallelises inside each query
-      settings:
+      config_options:
         memory_limit: "{{ env_var('FRESHCAST_DUCKDB_MEMORY_LIMIT', '4GB') }}"
         threads: "{{ env_var('FRESHCAST_DUCKDB_THREADS', '4') }}"
         temp_directory: "{{ env_var('FRESHCAST_DBT_TEMP_DIR') }}"
         preserve_insertion_order: true # keeps ORDER BY in CREATE TABLE AS
-        enable_progress_bar: false
+      settings:
+        enable_progress_bar: false # per-connection option, safe to re-apply
