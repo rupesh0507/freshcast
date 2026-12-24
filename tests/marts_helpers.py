@@ -38,3 +38,18 @@ def query(settings: Settings, sql: str) -> list[tuple[Any, ...]]:
 
 def failed(run: DbtRun) -> list[str]:
     return [n.unique_id for n in run.results if n.status not in ("success", "pass")]
+
+
+def assert_rows_close(
+    a: list[tuple[Any, ...]], b: list[tuple[Any, ...]], tol: float = 1e-9
+) -> None:
+    """Exact for counts, keys and labels; within `tol` for floats (parallel sums may differ
+    in the last digits between runs)."""
+    assert len(a) == len(b), (len(a), len(b))
+    for ra, rb in zip(a, b, strict=True):
+        assert len(ra) == len(rb)
+        for va, vb in zip(ra, rb, strict=True):
+            if isinstance(va, float) and isinstance(vb, float):
+                assert abs(va - vb) <= tol, (ra, rb)
+            else:
+                assert va == vb, (ra, rb)

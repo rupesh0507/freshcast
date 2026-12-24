@@ -95,3 +95,65 @@ models:
               arguments:
                 to: ref('dim_product')
                 field: product_id
+
+  - name: fct_stockout_episode
+    description: >
+      One row per maximal run of consecutive stockout hours in one series and split. Built from
+      flagged hours only (gaps and islands). Episodes may cross midnight (crosses_midnight) but
+      never the train/eval boundary. left_/right_censored mark episodes cut by the split edges.
+      sale_in_episode is a lower bound on demand during the episode, never "lost sales".
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "n_hours = end_t - start_t + 1"
+      - expression_is_true:
+          arguments:
+            expression: "n_hours >= 1 and n_daytime_hours between 0 and n_hours"
+      - expression_is_true:
+          arguments:
+            expression: "crosses_midnight = (n_days_spanned > 1)"
+    columns:
+      - name: episode_id
+        data_tests: [unique, not_null]
+      - name: series_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_series')
+                field: series_id
+      - name: split
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["train", "eval"]
+
+  - name: mart_series_profile
+    description: >
+      One row per series, TRAIN ONLY. Fully in-stock day = no stockout in hours 6..21. ADI/CV2
+      come from fully in-stock days only; those days may be lower-demand days, so ADI/CV2 can
+      be biased. demand_type = insufficient_data when there are fewer than
+      min_full_instock_days fully in-stock days or fewer than min_nonzero_days non-zero days.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "stockout_rate_daytime between 0 and 1 and stockout_rate_all_hours between 0 and 1"
+      - expression_is_true:
+          arguments:
+            expression: "zero_sales_rate between 0 and 1 and n_full_instock_days between 0 and n_days"
+    columns:
+      - name: series_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_series')
+                field: series_id
+      - name: demand_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["smooth", "intermittent", "erratic", "lumpy", "insufficient_data"]
