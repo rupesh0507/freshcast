@@ -103,6 +103,31 @@ def build_marts_cmd() -> None:
         raise typer.Exit(code=1)
 
 
+@app.command("check-episodes")
+def check_episodes_cmd(
+    n_random: int = typer.Option(200, help="Randomly chosen series (fixed seed)."),
+    n_longest: int = typer.Option(20, help="Series with the longest episodes."),
+    seed: int = typer.Option(20261224, help="Seed for the random choice."),
+) -> None:
+    """Rebuild episodes in plain Python from the RAW files and compare with the SQL table."""
+    from freshcast.analysis.episode_check import check_episodes
+    from freshcast.storage.files import atomic_write_text
+
+    settings = get_settings()
+    report = check_episodes(settings, n_random, n_longest, seed)
+    path = settings.reports_dir / "episode_check.json"
+    atomic_write_text(path, report.model_dump_json(indent=2) + "\n")
+    typer.echo(f"series checked : {report.series_checked} ({n_random} random, seed {seed}, "
+               f"+ {n_longest} longest)")  # fmt: skip
+    typer.echo(f"episodes       : python={report.python_episodes:,} sql={report.sql_episodes:,} "
+               f"matched={report.matched:,}")  # fmt: skip
+    typer.echo(f"result         : {'MATCH' if report.ok else 'MISMATCH'}  -> {path}")
+    for m in report.mismatches[:10]:
+        typer.echo(f"  {m}")
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def info() -> None:
     """Print the effective configuration (secrets redacted)."""
