@@ -24,6 +24,7 @@ def run(db: AnalysisDB, fig_dir: Path) -> dict[str, Any]:
     cats = db.rows("q3_discount_zero_categories")
     within = db.columns("q3_discount_zero_within")
     dates = db.rows("q3_discount_zero_dates")[0]
+    products = db.rows("q3_products_always_zero")[0]
 
     zero_series = sum(int(c["zero_series"]) for c in cats)
     top_cat = max(cats, key=lambda c: c["zero_series"]) if cats else None
@@ -55,6 +56,9 @@ def run(db: AnalysisDB, fig_dir: Path) -> dict[str, Any]:
         "groups": groups,
         "categories": cats,
         "dates": dates,
+        "products": {
+            k: (list(v) if isinstance(v, list | tuple) else v) for k, v in products.items()
+        },
         "within_mixed_series": {
             "n_series": len(within.get("series_id", [])),
             "zero_over_other_mean_daily_sale": within_ratio,
@@ -160,6 +164,7 @@ def render(r: dict[str, Any]) -> str:
     ratio = w["zero_over_other_mean_daily_sale"]
     top_cat = fmt.pct(c["top_category_share_of_zero_series"])
     top_date = fmt.pct(c["top_date_share_of_zero_rows"])
+    pr = r["products"]
     lines += [
         "",
         f"- Within the {w['n_series']} series that have both kinds of day, mean daily sale on "
@@ -172,6 +177,11 @@ def render(r: dict[str, Any]) -> str:
         f"date holds {top_date} of zero "
         f"rows; zero rows appear on {d['n_dates_with_zero']} of {d['n_dates']} dates, in "
         f"{d['stores_with_zero']} stores.",
+        f"- Products: {pr['products_always_zero']} of {pr['n_products']} products have "
+        f"discount = 0 in every train row; {pr['products_sometimes_zero']} have it in some rows "
+        f"and {pr['products_never_zero']} never. Discount = 0 is therefore tied to particular "
+        "store-product series, not to whole products. (Checked because the per-group product "
+        "counts above overlap: a product can be zero in one store and never in another.)",
         "- Limits: n is small (hundreds of series), so category shares are noisy. Sales are "
         "normalised. Nothing here establishes what the source system meant by 0.",
         "",
