@@ -17,6 +17,23 @@ def main() -> None:
 
 
 @app.command()
+def download() -> None:
+    """Download the pinned dataset revision into data/raw and write manifest.json."""
+    from freshcast.ingestion.download import download_dataset
+
+    result = download_dataset(get_settings())
+    m = result.manifest
+    typer.echo(f"revision : {m.revision}")
+    typer.echo(f"manifest : {result.manifest_path}")
+    typer.echo(f"fetched  : {result.fetched or 'none (all files verified)'}")
+    for f in m.files:
+        if f.split is None:
+            continue
+        status = "OK" if f.rows_match else "MISMATCH"
+        typer.echo(f"{f.split:<5} rows={f.num_rows:,} expected={f.expected_rows:,} [{status}]")
+
+
+@app.command()
 def info() -> None:
     """Print the effective configuration (secrets redacted)."""
     settings = get_settings()
