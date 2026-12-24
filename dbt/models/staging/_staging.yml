@@ -4,7 +4,7 @@ models:
   - name: stg_daily
     description: >
       Daily rows from both splits. Sales are normalised (not units or money). Raw `discount` is
-      kept unchanged; `discount_clean` is NULL when discount is 0 or above 1, and
+      kept unchanged; `discount_clean` is NULL when discount is below 0.2 (incl. 0) or above 1, and
       `discount_status` says why.
     data_tests:
       - unique_combination:
@@ -36,10 +36,10 @@ models:
       - name: discount
         description: "Raw value from the source, unchanged (includes 0.0 and > 1)."
       - name: discount_clean
-        description: "discount when 0 < discount <= 1, else NULL."
+        description: "discount when 0.2 <= discount <= 1, else NULL."
       - name: discount_status
         data_tests:
           - not_null
           - accepted_values:
               arguments:
-                values: ["ok", "zero", "above_one"]
+                values: ["ok", "below_0_2", "zero", "above_one"]

@@ -20,6 +20,7 @@ dependencies = [
     "numpy>=2.0",
     "matplotlib>=3.9",
     "holidays==0.111",
+    "scipy>=1.13",
 ]
 
 [project.scripts]
@@ -62,7 +63,7 @@ packages = ["freshcast"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "duckdb"]
+module = ["pyarrow", "pyarrow.*", "duckdb", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

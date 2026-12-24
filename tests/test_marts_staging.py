@@ -10,6 +10,7 @@ def test_staging_builds_and_tags_discounts(project: Settings) -> None:
     train[0]["discount"] = 0.0
     train[1]["discount"] = 1.05
     train[2]["discount"] = 0.8
+    train[3]["discount"] = 0.15
     validate_rows(project, train, evl)
 
     run = build(project, "staging", expected_daily_rows=len(train) + len(evl))
@@ -20,11 +21,12 @@ def test_staging_builds_and_tags_discounts(project: Settings) -> None:
     )
     assert got["zero"] == 1
     assert got["above_one"] == 1
-    assert got["ok"] == len(train) + len(evl) - 2
+    assert got["below_0_2"] == 1
+    assert got["ok"] == len(train) + len(evl) - 3
     raw = query(
         project, "SELECT discount, discount_clean FROM stg_daily WHERE discount_status <> 'ok'"
     )
-    assert sorted(raw) == [(0.0, None), (1.05, None)]  # raw kept, clean nulled
+    assert sorted(raw) == [(0.0, None), (0.15, None), (1.05, None)]  # raw kept, clean nulled
     splits = dict(query(project, "SELECT split, count(*) FROM stg_daily GROUP BY ALL"))
     assert splits == {"train": len(train), "eval": len(evl)}
     sid = query(project, "SELECT DISTINCT series_id = store_id * 1000 + product_id FROM stg_daily")

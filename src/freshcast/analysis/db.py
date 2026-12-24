@@ -63,5 +63,9 @@ class AnalysisDB:
             k: np.array([float(r[k]) if r[k] is not None else np.nan for r in out]) for k in out[0]
         }
 
+    def batches(self, name: str, rows_per_batch: int = 2_000_000, **params: Any) -> Any:
+        """Stream a query result as Arrow record batches (constant memory)."""
+        return self.con.sql(sql_text(name, **params)).to_arrow_reader(rows_per_batch)
+
     def close(self) -> None:
         self.con.close()

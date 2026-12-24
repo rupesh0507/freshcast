@@ -117,6 +117,24 @@ def analyse(
         typer.echo(f"report : {p}")
 
 
+@app.command("evaluate-recovery")
+def evaluate_recovery_cmd(
+    window: str = typer.Option("tune", help="Window to evaluate (Test needs --final)."),
+    methods: str = typer.Option("1,2", help="Comma-separated methods."),
+    series_sample: int | None = typer.Option(None, help="Deterministic sample of N series."),
+    final: bool = typer.Option(False, help="Final, one-time Test run."),
+) -> None:
+    """Score demand-recovery methods on fake stockouts (TRAIN split only)."""
+    from freshcast.recovery.evaluate import run_evaluation
+    from freshcast.recovery.report import write
+
+    settings = get_settings()
+    wanted = tuple(m.strip() for m in methods.split(","))
+    payload = run_evaluation(settings, window, wanted, series_sample, final)
+    for p in write(payload, settings.reports_dir):
+        typer.echo(f"report : {p}")
+
+
 @app.command("check-episodes")
 def check_episodes_cmd(
     n_random: int = typer.Option(200, help="Randomly chosen series (fixed seed)."),

@@ -23,9 +23,12 @@ select
     stock_hour6_22_cnt,
     hours_stock_status,
     discount,
-    case when discount > 0 and discount <= 1 then discount end as discount_clean,
+    -- Discounts in (0, 0.2) are not treated as normal discounts (docs/modelling_rules.md s.3):
+    -- 172 train rows, activity_flag on all of them, 41% of their series also have discount = 0.
+    case when discount >= 0.2 and discount <= 1 then discount end as discount_clean,
     case
-        when discount > 0 and discount <= 1 then 'ok'
+        when discount >= 0.2 and discount <= 1 then 'ok'
+        when discount > 0 and discount < 0.2 then 'below_0_2'
         when discount = 0 then 'zero'
         when discount > 1 then 'above_one'
         else 'other'
