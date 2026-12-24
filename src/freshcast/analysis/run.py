@@ -8,7 +8,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from freshcast.analysis import q1_hours
+from freshcast.analysis import (
+    m1_adhoc,
+    nos,
+    q1_hours,
+    q2_holiday,
+    q3_discount_zero,
+    q4_censored,
+    q5_pre_stockout,
+    q6_variation,
+    q7_sufficiency,
+)
 from freshcast.analysis.db import AnalysisDB
 from freshcast.config import Settings
 from freshcast.logconfig import get_logger
@@ -22,6 +32,14 @@ Renderer = Callable[[dict[str, Any]], str]
 
 QUESTIONS: dict[str, tuple[Runner, Renderer]] = {
     "q1": (q1_hours.run, q1_hours.render),
+    "q2": (q2_holiday.run, q2_holiday.render),
+    "q3": (q3_discount_zero.run, q3_discount_zero.render),
+    "nos": (nos.run, nos.render),
+    "q4": (q4_censored.run, q4_censored.render),
+    "q5": (q5_pre_stockout.run, q5_pre_stockout.render),
+    "q6": (q6_variation.run, q6_variation.render),
+    "q7": (q7_sufficiency.run, q7_sufficiency.render),
+    "m1": (m1_adhoc.run, m1_adhoc.render),
 }
 
 
@@ -70,6 +88,8 @@ def render_report(payload: dict[str, Any]) -> str:
         'on demand. Nothing here is "lost sales"; that needs Module 3.',
         "- Effects lead with 95% confidence intervals from cluster bootstraps (resampling "
         "stores, series or cities, never rows). These are associations, not causes.",
+        "- Train and eval episode statistics are never compared: eval covers only 7 days, so "
+        "far more of its episodes are cut at the split edges.",
         "",
     ]
     body = [QUESTIONS[q][1](r) for q, r in payload["questions"].items()]

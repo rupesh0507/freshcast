@@ -93,3 +93,33 @@ def difference_of_ratios(num1: str, den1: str, num2: str, den2: str) -> Statisti
     """(sum num1 / sum den1) - (sum num2 / sum den2)."""
     r1, r2 = ratio(num1, den1), ratio(num2, den2)
     return lambda a: r1(a) - r2(a)
+
+
+def cluster_ratio(
+    num: npt.NDArray[np.float64],
+    den: npt.NDArray[np.float64],
+    cluster: str,
+    n_boot: int = N_BOOT,
+    seed: int = SEED,
+) -> Estimate:
+    """Vectorised cluster bootstrap of sum(num) / sum(den); same resampling scheme as
+    cluster_bootstrap with ratio(), computed in chunks of whole replicates."""
+    num = np.asarray(num, dtype=np.float64)
+    den = np.asarray(den, dtype=np.float64)
+    n = len(num)
+    if n != len(den) or n < 2:
+        raise ValueError("need two equal-length arrays with at least 2 clusters")
+    rng = np.random.default_rng(seed)
+    draws = np.empty(n_boot)
+    done = 0
+    while done < n_boot:
+        m = min(CHUNK, n_boot - done)
+        idx = rng.integers(0, n, size=(m, n))
+        d = den[idx].sum(axis=1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            draws[done : done + m] = np.where(d > 0, num[idx].sum(axis=1) / d, np.nan)
+        done += m
+    lo, hi = np.nanpercentile(draws, [2.5, 97.5])
+    total = den.sum()
+    value = float(num.sum() / total) if total else float("nan")
+    return Estimate(value, float(lo), float(hi), n, n_boot, cluster)

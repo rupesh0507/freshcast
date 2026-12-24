@@ -150,13 +150,21 @@ def sql_episodes(db: Path, series: set[int]) -> list[Episode]:
         con.close()
     return sorted(
         Episode(
-            series_id=int(r[0]), split=str(r[1]), start_dt=r[2], start_hour=int(r[3]),
-            end_dt=r[4], end_hour=int(r[5]), n_hours=int(r[6]), n_daytime_hours=int(r[7]),
-            n_days_spanned=int(r[8]), crosses_midnight=bool(r[9]), left_censored=bool(r[10]),
+            series_id=int(r[0]),
+            split=str(r[1]),
+            start_dt=r[2],
+            start_hour=int(r[3]),
+            end_dt=r[4],
+            end_hour=int(r[5]),
+            n_hours=int(r[6]),
+            n_daytime_hours=int(r[7]),
+            n_days_spanned=int(r[8]),
+            crosses_midnight=bool(r[9]),
+            left_censored=bool(r[10]),
             right_censored=bool(r[11]),
         )
         for r in rows
-    )  # fmt: skip
+    )
 
 
 def choose_series(db: Path, n_random: int, n_longest: int, seed: int) -> set[int]:

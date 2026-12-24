@@ -92,16 +92,37 @@ def _chart(by_hour: list[dict[str, Any]], decision: list[int], path: Path) -> Pa
     hours = [int(r["hour"]) for r in by_hour]
     fig, (ax1, ax2) = charts.figure(height=5.6, nrows=2)
     colors = [charts.BLUE if h in decision else charts.GRAY for h in hours]
-    ax1.bar(hours, [100 * r["share_of_sales"] for r in by_hour], color=colors, width=0.7,
-            edgecolor=charts.SURFACE, linewidth=1)  # fmt: skip
+    ax1.bar(
+        hours,
+        [100 * r["share_of_sales"] for r in by_hour],
+        color=colors,
+        width=0.7,
+        edgecolor=charts.SURFACE,
+        linewidth=1,
+    )
     ax1.axhline(100 * SALES_SHARE_THRESHOLD, color=charts.INK_2, linewidth=1, linestyle="--")
-    ax1.text(23.4, 100 * SALES_SHARE_THRESHOLD, " 1% rule", color=charts.INK_2, fontsize=8,
-             va="bottom", ha="right")  # fmt: skip
+    ax1.text(
+        23.4,
+        100 * SALES_SHARE_THRESHOLD,
+        " 1% rule",
+        color=charts.INK_2,
+        fontsize=8,
+        va="bottom",
+        ha="right",
+    )
     ax1.set_ylabel("% of train sales", color=charts.INK_2, fontsize=9)
-    charts.title(ax1, "Which hours carry sales?",
-                 "Blue = modelled (>= 1% of sales), gray = excluded")  # fmt: skip
-    ax2.plot(hours, [100 * r["flag_rate"] for r in by_hour], color=charts.ORANGE, linewidth=2,
-             marker="o", markersize=4, label="share of hours flagged out of stock")  # fmt: skip
+    charts.title(
+        ax1, "Which hours carry sales?", "Blue = modelled (>= 1% of sales), gray = excluded"
+    )
+    ax2.plot(
+        hours,
+        [100 * r["flag_rate"] for r in by_hour],
+        color=charts.ORANGE,
+        linewidth=2,
+        marker="o",
+        markersize=4,
+        label="share of hours flagged out of stock",
+    )
     ax2.set_ylim(0, 100)
     ax2.set_ylabel("% flagged", color=charts.INK_2, fontsize=9)
     ax2.set_xlabel("hour of day", color=charts.INK_2, fontsize=9)

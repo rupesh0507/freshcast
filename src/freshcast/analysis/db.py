@@ -19,12 +19,20 @@ import numpy.typing as npt
 SQL_PACKAGE = "freshcast.analysis.sql"
 
 
+class Fragment(str):
+    """A trusted SQL fragment defined as a constant in code (never built from data or input)."""
+
+    __slots__ = ()
+
+
 def sql_text(name: str, **params: Any) -> str:
     raw = (files(SQL_PACKAGE) / f"{name}.sql").read_text(encoding="utf-8")
     return Template(raw).substitute({k: _render(v) for k, v in params.items()})
 
 
 def _render(value: Any) -> str:
+    if isinstance(value, Fragment):
+        return str(value)
     if isinstance(value, list | tuple | set):
         return ", ".join(str(int(v)) for v in sorted(value))
     if isinstance(value, bool) or not isinstance(value, int | float):
