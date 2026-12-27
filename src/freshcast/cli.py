@@ -218,3 +218,15 @@ def backtest_baselines_cmd(
     settings = get_settings()
     for p in write(run_baselines(settings, series_sample), settings.reports_dir):
         typer.echo(f"report : {p}")
+
+
+@app.command("backtest-lgbm")
+def backtest_lgbm_cmd(
+    series_sample: int | None = typer.Option(None, help="Deterministic sample of N series."),
+) -> None:
+    """Module 4 M4.3: LightGBM on targets a, b, c vs the best baseline ma7_c (TRAIN only)."""
+    from freshcast.forecast.gbm_run import run_lgbm, write
+
+    settings = get_settings()
+    for p in write(run_lgbm(settings, series_sample), settings.reports_dir):
+        typer.echo(f"report : {p}")

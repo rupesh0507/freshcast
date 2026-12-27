@@ -1,6 +1,6 @@
 # Module 4 M4.2: baselines on all three targets (TRAIN only)
 
-Code `2a83614`. Series 50,000. Rules: ADR 0004. Truth = observed sales in in-stock hours; forecasts scaled by the in-stock share known at the origin. Pinball = quantile loss over 10/50/90 / (3 x truth). Arms: a raw, b simple fix, c recovered. Eval was not read.
+Code `6292a2c`. Series 50,000. Rules: ADR 0004. Truth = observed sales in in-stock hours; forecasts scaled by the in-stock share known at the origin. Pinball = quantile loss over 10/50/90 / (3 x truth). Arms: a raw, b simple fix, c recovered. Eval was not read.
 
 | origin | role | forecast days | rows | fully in stock | partial |
 |---|---|---|---|---|---|
@@ -13,7 +13,7 @@ Code `2a83614`. Series 50,000. Rules: ADR 0004. Truth = observed sales in in-sto
 
 The 28 May tuning fold is not pooled. Coverage rule (75-85%) applies to fully in-stock days only; partial-day coverage is reported, and scaled quantiles are too narrow there.
 
-| baseline | pinball overall | pinball fully | pinball partial | WAPE | bias | 80% cov. fully in stock | 80% cov. partial |
+| baseline | pinball overall | pinball fully | pinball partial | WAPE (P50) | bias (mean) | 80% cov. fully in stock | 80% cov. partial |
 |---|---|---|---|---|---|---|---|
 | ma7_c **(best)** | 11.80% (95% CI 11.70% to 11.92%) | 11.92% | 11.69% | 35.20% (95% CI 34.88% to 35.53%) | -4.43% (95% CI -4.75% to -4.12%) | 74.31% (95% CI 74.14% to 74.49%) | 56.17% |
 | ma7_b | 11.98% (95% CI 11.86% to 12.10%) | 12.60% | 11.34% | 36.03% (95% CI 35.70% to 36.38%) | -1.18% (95% CI -1.50% to -0.86%) | 76.64% (95% CI 76.47% to 76.80%) | 62.79% |
@@ -111,6 +111,33 @@ Pooled pinball difference vs the best baseline (paired, stores resampled):
 | snaive_b | level | 17,281 | 29.79% | -61.73% |
 | snaive_b | observed | 0 | n/a | n/a |
 
+## Arms compared within each baseline (pooled, paired, stores resampled)
+
+Pinball(c) - pinball(other) on the same rows; below 0 favours c. A result is 'clear' only if fully in-stock and partial days agree in direction, otherwise 'inconclusive' (ADR 0004). Fully in-stock days are quieter than average, which favours a lower forecast (raw sales, arm a); partial days favour arm b, which is built with the same in-stock share used in scoring.
+
+| baseline | comparison | overall | fully in stock | partial | wording |
+|---|---|---|---|---|---|
+| ma7 | c vs a | -1.14% (95% CI -1.18% to -1.11%) | 0.22% (95% CI 0.18% to 0.26%) | -2.54% (95% CI -2.59% to -2.49%) | inconclusive |
+| ma7 | c vs b | -0.17% (95% CI -0.19% to -0.15%) | -0.68% (95% CI -0.71% to -0.66%) | 0.35% (95% CI 0.33% to 0.37%) | inconclusive |
+| ma28 | c vs a | -1.07% (95% CI -1.10% to -1.03%) | 0.08% (95% CI 0.03% to 0.13%) | -2.24% (95% CI -2.28% to -2.20%) | inconclusive |
+| ma28 | c vs b | 0.03% (95% CI 0.02% to 0.04%) | -0.42% (95% CI -0.43% to -0.40%) | 0.49% (95% CI 0.47% to 0.51%) | inconclusive |
+| snaive | c vs a | -0.98% (95% CI -1.03% to -0.94%) | 0.26% (95% CI 0.22% to 0.31%) | -2.26% (95% CI -2.31% to -2.21%) | inconclusive |
+| snaive | c vs b | -1.02% (95% CI -1.04% to -1.00%) | -1.57% (95% CI -1.61% to -1.53%) | -0.46% (95% CI -0.48% to -0.43%) | clear |
+
+Bias uses the mean forecast (ADR 0004). For these baselines the mean forecast is their point forecast, which is also their P50, so bias is unchanged: old (P50) vs new (mean) below.
+
+| baseline | bias old (P50) | bias new (mean) |
+|---|---|---|
+| ma7_c | -4.43% | -4.43% |
+| ma7_b | -1.18% | -1.18% |
+| ma28_b | -1.73% | -1.73% |
+| ma28_c | -4.94% | -4.94% |
+| ma7_a | -17.20% | -17.20% |
+| ma28_a | -17.43% | -17.43% |
+| snaive_c | -4.27% | -4.27% |
+| snaive_a | -17.10% | -17.10% |
+| snaive_b | -0.95% | -0.95% |
+
 ## Scoring-bias test (ma7, 536,568 fully in-stock rows with a real stockout pattern copied on)
 
 Shift = pinball on the masked in-stock hours - pinball on the full-day truth. The claim 'remaining bias favours arm a' holds vs an arm if shift(a) - shift(arm) has a CI below 0.
@@ -128,4 +155,4 @@ Shift = pinball on the masked in-stock hours - pinball on the full-day truth. Th
 
 Limit: this test uses fully in-stock (quieter) days.
 
-Run time 158.9 s; peak RSS 2,255 MB.
+Run time 166.3 s; peak RSS 2,487 MB.
