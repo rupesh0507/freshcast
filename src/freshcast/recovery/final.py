@@ -54,6 +54,24 @@ class FinalAlreadyRunError(RuntimeError):
     """The Test window is used once; a final report already exists."""
 
 
+def record_path(settings: Settings) -> Path:
+    """Committed run-once record: makes the guard work in a fresh clone (reports/ is not
+    committed)."""
+    return settings.results_dir / "module3" / "final_run.json"
+
+
+def run_record(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "what": "evaluate-recovery --window test --final (the Test window is used once)",
+        "commit": payload["code"]["commit"],
+        "dirty": payload["code"].get("dirty"),
+        "run_at_utc": payload["run_at_utc"],
+        "dataset_revision": payload["dataset_revision"],
+        "selected": payload["selected"],
+        "gate": payload["gate"],
+    }
+
+
 def model_path(settings: Settings) -> Path:
     return settings.data_dir / "models" / settings.hf_revision / "method4_final.txt"
 
@@ -80,10 +98,9 @@ def run_final(  # noqa: PLR0915  (orchestration: one step per stage)
     series_sample: int | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, Any]:
-    if (settings.reports_dir / FINAL_JSON).exists():
-        raise FinalAlreadyRunError(
-            f"{settings.reports_dir / FINAL_JSON} exists: the Test window is used once"
-        )
+    for done in (record_path(settings), settings.reports_dir / FINAL_JSON):
+        if done.exists():
+            raise FinalAlreadyRunError(f"{done} exists: the Test window is used once")
     unknown = [m for m in wanted if m not in FINAL_METHODS]
     if unknown or "3" not in wanted or "2" not in wanted:
         raise ValueError(f"final run needs methods 2 and 3 (available {FINAL_METHODS})")

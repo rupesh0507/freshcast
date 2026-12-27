@@ -107,8 +107,12 @@ uv run freshcast recover                      # method 3 on all real train stock
 - **`evaluate-recovery`** scores the methods on three sets of cases. Test A uses fake stockouts
   created by depletion, Test B copies real stockout patterns onto in-stock days, and Check C
   hides in-stock hours on real stockout days. It writes `reports/demand_recovery.{md,json}`.
-- **`--final`** uses the Test window once, and refuses to run if its report already exists. It
-  writes `reports/demand_recovery_final.{md,json}`.
+- **`--final`** uses the Test window once. It writes `reports/demand_recovery_final.{md,json}`
+  and a **committed** run record, `docs/results/module3/final_run.json`, holding the commit, the
+  date and the gate result.
+  - It refuses to run if either already exists, so the guard also works in a fresh clone.
+  - Copies of the final and recovery reports are committed next to the record, because
+    `reports/` is never committed.
 - **`recover`** runs only if the final run showed method 3 beating method 2 in both tests. It
   writes `data/recovered/<rev>/recovered_{daily,hourly}.parquet` and
   `reports/recovery.{md,json}`.
@@ -118,8 +122,16 @@ update. The full story is in [ADR 0003](docs/adr/0003-recovery-method-selection.
 [model card](docs/model_card_demand_recovery.md). The headline numbers are on TRAIN only, and
 sales are normalised.
 
-- **Unmet demand on real stockouts is 19.84% of all observed sales** in hours 05:00–22:59, with
-  a range of 17.19%–19.84% across methods 2–4.
+- **Unmet demand on real stockouts is 19.84% of all observed sales** in hours 05:00–22:59.
+  - Methods 2–4 give 17.19%–19.84%. That is the spread across methods, **not a confidence
+    interval**.
+  - All three methods are biased low on real stockout days, so the true value may be higher.
+  - Bias fell from Tune to Test for every method. Rising June demand is a likely cause, but it
+    isn't proven.
+  - The first 14 days explain about half of the gap between methods 3 and 2. With less than 3
+    in-stock observations for an hour, method 2 predicts 0.
+  - The low-confidence category label did not replicate on Test. It is kept as fixed. Details
+    are in the [model card](docs/model_card_demand_recovery.md).
 - **The ranges are too narrow on real days.** On real stockout days (Check C), the 80% ranges
   covered about **66%** on Tune (65.7%) and 64.7% on Test.
 - **Demand lost inside the run-out hour is not included.**

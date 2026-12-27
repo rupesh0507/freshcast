@@ -33,6 +33,10 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
     reports_dir: Path = Path("reports")
+    results_dir: Path = Field(
+        default=Path("docs/results"),
+        description="Committed run records (e.g. the one-time Test run), unlike reports/.",
+    )
 
     duckdb_memory_limit: str = "4GB"
     duckdb_threads: int = Field(default=4, ge=1)

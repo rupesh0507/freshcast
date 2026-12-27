@@ -102,6 +102,63 @@ So method 3 beats method 2 in both tests, and the gate for running recovery pass
 - **Outputs:** `data/recovered/<rev>/recovered_daily.parquet` and `recovered_hourly.parquet`.
   These are never committed.
 
+## Reading the numbers (added after review, no re-runs)
+
+**The 17.19%–19.84% range is the spread across methods 2, 3 and 4. It is not a confidence
+interval.** All three methods are biased low on real stockout days (Check C):
+
+| | method 2 | method 3 | method 4 |
+|---|---|---|---|
+| Check C bias, Tune | −11.6% | −7.9% | −21.5% |
+| Check C bias, Test | −20.3% | −16.2% | −26.8% |
+
+So the true value could lie above the whole range.
+
+**Bias fell from Tune to Test for every method, in Tests A, B and C:**
+
+| method | Test A, Tune → Test | Test B, Tune → Test | Check C, Tune → Test |
+|---|---|---|---|
+| 2 | −7.7% → −15.6% | +9.7% → +1.2% | −11.6% → −20.3% |
+| 3 | −5.0% → −10.0% | +7.2% → +0.6% | −7.9% → −16.2% |
+| 4 | −1.2% → −4.9% | +2.9% → −1.7% | −21.5% → −26.8% |
+
+Rising demand in June is a **likely cause, not a proven one**. All three methods build on
+history from earlier days, so they lag behind demand that is rising. Module 4 checks the June
+trend on in-stock hours.
+
+**The first 14 days explain about half of the gap between methods 3 and 2.** Method 3's unmet
+demand is 115,726 higher than method 2's, and 56,391 of that (48.7%) comes from the first 14
+days. The reason is in the code:
+
+- **Method 2** (`recovery/history.py`) uses a series' mean for an hour only when it has at
+  least 3 in-stock observations for that series, hour and day type (`MIN_CELL_OBS = 3`).
+  Failing that, it uses the series-hour mean over both day types, again needing 3 observations.
+  **With neither, it predicts 0** for that hour. Early in the data, many hours don't have 3
+  observations yet, so method 2 adds little or nothing there.
+- **Method 3** (`recovery/state.py`) has no minimum. It uses every earlier in-stock hour, and
+  its hourly profile is pulled towards the category's profile when the series has little
+  history (k = 100). It gives an estimate as soon as the series has any in-stock sales. Only
+  series-days with no earlier in-stock sales at all get no estimate (the 32,686 marked
+  "no history").
+
+These early days carry the short-history label.
+
+**The category label did not replicate on Test.** It was fixed on Tune, and it stays
+unchanged. On Test, none of the six categories has absolute bias above 25%. Values are method 3
+on Test A; the Test CIs are store bootstrap.
+
+| category | Tune cases | Tune bias | Test cases | Test bias (95% CI) |
+|---|---|---|---|---|
+| 5 | 3,411 | −30.0% | 3,516 | −19.9% (−22.7% to −16.6%) |
+| 7 | 1,090 | +25.6% | 873 | +22.2% (+13.0% to +33.8%) |
+| 15 | 934 | −60.4% | 735 | +4.1% (−2.2% to +11.0%) |
+| 16 | 5,305 | +26.3% | 4,785 | +22.2% (+19.2% to +25.4%) |
+| 22 | 805 | −25.0% | 1,143 | −22.0% (−25.0% to −19.1%) |
+| 23 | 727 | −27.7% | 382 | +1.0% (−4.7% to +7.5%) |
+
+- Categories 5, 7, 16 and 22 keep the same direction, at around 20–22% bias.
+- Categories 15 and 23 are close to 0 on Test.
+
 ## Limits: read before using the numbers
 
 - **The 80% ranges are too narrow on real stockout days.** On Check C they covered about 66%

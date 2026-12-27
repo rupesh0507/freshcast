@@ -753,14 +753,19 @@ def render_final(p: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def write_final(payload: dict[str, Any], reports_dir: Path) -> list[Path]:
+def write_final(payload: dict[str, Any], reports_dir: Path, record: Path) -> list[Path]:
+    """Report files (reports/, not committed) plus the committed run-once record."""
+    from freshcast.recovery.final import run_record
+
     js = reports_dir / "demand_recovery_final.json"
     md = reports_dir / "demand_recovery_final.md"
-    if js.exists():
-        raise FileExistsError(f"{js} exists: the Test window is used once")
+    for done in (js, record):
+        if done.exists():
+            raise FileExistsError(f"{done} exists: the Test window is used once")
     atomic_write_text(md, render_final(payload))
     atomic_write_text(js, json.dumps(payload, indent=2, default=str) + "\n")
-    return [md, js]
+    atomic_write_text(record, json.dumps(run_record(payload), indent=2, default=str) + "\n")
+    return [md, js, record]
 
 
 # ---------- recovery on real stockouts ----------

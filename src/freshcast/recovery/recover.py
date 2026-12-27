@@ -31,7 +31,7 @@ from freshcast.recovery import lgbm, method3
 from freshcast.recovery.cube import Cube, load_cube
 from freshcast.recovery.evaluate import M4_K, sample_series
 from freshcast.recovery.fake import Cases
-from freshcast.recovery.final import FINAL_JSON, M3_FROZEN, model_path
+from freshcast.recovery.final import M3_FROZEN, model_path, record_path
 from freshcast.recovery.history import history_means
 from freshcast.recovery.labels import LABELS, LOW_CONFIDENCE_CATEGORIES, low_confidence
 from freshcast.recovery.method3 import Pre3
@@ -55,13 +55,13 @@ def out_dir(settings: Settings) -> Path:
 
 
 def _check_gate(settings: Settings) -> dict[str, Any]:
-    path = settings.reports_dir / FINAL_JSON
+    path = record_path(settings)  # committed, so this also works in a fresh clone
     if not path.exists():
         raise RecoveryNotAllowedError("run `evaluate-recovery --window test --final` first")
     final = json.loads(path.read_text(encoding="utf-8"))
     if not final["gate"]["passed"]:
         raise RecoveryNotAllowedError("method 3 did not beat method 2 in both tests: not run")
-    return {"code": final["code"], "run_at_utc": final["run_at_utc"], "gate": final["gate"]}
+    return {"commit": final["commit"], "run_at_utc": final["run_at_utc"], "gate": final["gate"]}
 
 
 def _day_cases(cube: Cube, d: int, s: I64) -> Cases:

@@ -9,7 +9,13 @@ import pyarrow.parquet as pq
 import pytest
 
 from freshcast.config import Settings
-from freshcast.recovery.final import FINAL_JSON, FinalAlreadyRunError, model_path, run_final
+from freshcast.recovery.final import (
+    FINAL_JSON,
+    FinalAlreadyRunError,
+    model_path,
+    record_path,
+    run_final,
+)
 from freshcast.recovery.recover import RecoveryNotAllowedError, out_dir, run_recover
 from freshcast.recovery.report import render_final, render_recovery, write_final
 from tests.factory import make_split_pair
@@ -32,7 +38,7 @@ def _fixture(project: Settings, poison_eval: bool = False) -> None:
 def _final_with_gate(project: Settings, passed: bool) -> dict[str, Any]:
     payload = run_final(project, now=lambda: FIXED)
     payload["gate"]["passed"] = passed  # the tiny fixture cannot decide the gate; force it
-    write_final(payload, project.reports_dir)
+    write_final(payload, project.reports_dir, record_path(project))
     return payload
 
 
@@ -53,7 +59,12 @@ def test_final_runs_once_and_recover_needs_a_passed_gate(project: Settings) -> N
     with pytest.raises(FinalAlreadyRunError):
         run_final(project)
     with pytest.raises(FileExistsError):
-        write_final(payload, project.reports_dir)
+        write_final(payload, project.reports_dir, record_path(project))
+    record = json.loads(record_path(project).read_text(encoding="utf-8"))
+    assert record["gate"]["passed"] is False and record["selected"] == "3"
+    (project.reports_dir / FINAL_JSON).unlink()  # a fresh clone has no reports/
+    with pytest.raises(FinalAlreadyRunError, match=r"final_run.json"):
+        run_final(project)
     with pytest.raises(RecoveryNotAllowedError, match="did not beat"):
         run_recover(project)
 
@@ -85,7 +96,7 @@ def test_recover_reads_no_eval(project: Settings) -> None:
     clean = run_recover(project, now=lambda: FIXED)
     clean_daily = pq.read_table(out_dir(project) / "recovered_daily.parquet")
     _fixture(project, poison_eval=True)
-    assert (project.reports_dir / FINAL_JSON).exists()
+    (project.reports_dir / FINAL_JSON).unlink()  # fresh clone: only the record
     poisoned = run_recover(project, now=lambda: FIXED)
     assert json.dumps(_stable(clean), default=str) == json.dumps(_stable(poisoned), default=str)
     assert clean_daily.equals(pq.read_table(out_dir(project) / "recovered_daily.parquet"))

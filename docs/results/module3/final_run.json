@@ -1,0 +1,16 @@
+{
+  "what": "evaluate-recovery --window test --final (the Test window is used once)",
+  "commit": "701d64df96573340520c56175c1f944fe58f5e32",
+  "dirty": false,
+  "run_at_utc": "2026-12-27T07:54:24.195838+00:00",
+  "dataset_revision": "c374e85975c82816c495acfa904cc55ab14a47d3",
+  "selected": "3",
+  "gate": {
+    "method3_beats_method2": {
+      "A": true,
+      "B": true
+    },
+    "passed": true,
+    "rule": "method 3 must beat method 2 on WAPE in Test A and Test B (CI excludes 0); otherwise recovery is not run (ADR 0003)"
+  }
+}

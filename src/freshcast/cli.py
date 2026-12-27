@@ -131,13 +131,13 @@ def evaluate_recovery_cmd(
     settings = get_settings()
     wanted = tuple(m.strip() for m in methods.split(","))
     if final:
-        from freshcast.recovery.final import run_final
+        from freshcast.recovery.final import record_path, run_final
         from freshcast.recovery.report import write_final
 
         if window != "test":
             raise typer.BadParameter("--final is only for --window test")
         payload = run_final(settings, wanted, series_sample)
-        paths = write_final(payload, settings.reports_dir)
+        paths = write_final(payload, settings.reports_dir, record_path(settings))
     else:
         from freshcast.recovery.evaluate import run_evaluation
         from freshcast.recovery.report import write
