@@ -3,11 +3,13 @@
 FreshCast is a platform for fresh retail that recovers demand hidden by stockouts, forecasts
 demand and recommends order quantities.
 
-**This repository currently contains Modules 1 and 2:**
+**This repository currently contains Modules 1 to 3:**
 - **Module 1:** the project foundation, data ingestion and data validation.
 - **Module 2:** a dbt SQL analytics layer and a train-only stockout analysis.
+- **Module 3:** recovery of demand hidden by stockouts, on train data (see
+  [Hidden demand recovery](#hidden-demand-recovery-module-3)).
 
-There are no demand-recovery or forecasting models, API endpoints or UI yet.
+There are no forecasting models, API endpoints or UI yet.
 
 ## Dataset and licence
 
@@ -92,6 +94,39 @@ appended to.
   cluster-bootstrap 95% intervals. `--only q1,q4` runs a subset. The modelling decisions it
   supports are in [docs/modelling_rules.md](docs/modelling_rules.md).
 
+## Hidden demand recovery (Module 3)
+
+```bash
+uv run freshcast evaluate-recovery            # Tune: fake stockouts, methods 1-4 and 4b
+uv run freshcast evaluate-recovery --window test --final --methods 1,2,3,4   # Test, ONCE
+uv run freshcast recover                      # method 3 on all real train stockouts
+```
+
+**What runs where:**
+
+- **`evaluate-recovery`** scores the methods on three sets of cases. Test A uses fake stockouts
+  created by depletion, Test B copies real stockout patterns onto in-stock days, and Check C
+  hides in-stock hours on real stockout days. It writes `reports/demand_recovery.{md,json}`.
+- **`--final`** uses the Test window once, and refuses to run if its report already exists. It
+  writes `reports/demand_recovery_final.{md,json}`.
+- **`recover`** runs only if the final run showed method 3 beating method 2 in both tests. It
+  writes `data/recovered/<rev>/recovered_{daily,hourly}.parquet` and
+  `reports/recovery.{md,json}`.
+
+**The selected method is method 3:** an hourly profile times a day factor, with a Gamma–Poisson
+update. The full story is in [ADR 0003](docs/adr/0003-recovery-method-selection.md) and the
+[model card](docs/model_card_demand_recovery.md). The headline numbers are on TRAIN only, and
+sales are normalised.
+
+- **Unmet demand on real stockouts is 19.84% of all observed sales** in hours 05:00–22:59, with
+  a range of 17.19%–19.84% across methods 2–4.
+- **The ranges are too narrow on real days.** On real stockout days (Check C), the 80% ranges
+  covered about **66%** on Tune (65.7%) and 64.7% on Test.
+- **Demand lost inside the run-out hour is not included.**
+- **Shoppers may buy substitutes,** so unmet demand is not the same as lost sales.
+- **Recovered series-days with a low-confidence label are kept and flagged.** The label covers
+  some categories, stockouts starting at 20:00 or later, and the first 14 days.
+
 `uv run freshcast info` prints the effective settings, with secrets redacted. You can override
 any setting with a `FRESHCAST_*` environment variable or in `.env`.
 
@@ -121,6 +156,9 @@ data/
   raw/<rev>/data/{train,eval}.parquet   unchanged files from the Hub + README.md + manifest.json
   validated/<rev>/{train,eval}.parquet  same rows, explicit types (dt -> DATE), sorted by series/date
   sample/<rev>/{train,eval}.parquet     dev sample of complete series + sample_manifest.json
+  marts/<rev>/freshcast.duckdb          dbt marts (Module 2)
+  models/<rev>/method4_final.{txt,json}  method 4 refit from the final run (comparison only)
+  recovered/<rev>/recovered_{daily,hourly}.parquet   recovered demand (Module 3)
   tmp/duckdb/                           DuckDB spill directory
 reports/                                validation reports (JSON + Markdown)
 ```
@@ -175,5 +213,8 @@ runs on Ubuntu and Windows and never downloads the dataset.
 - [Data dictionary](docs/data_dictionary.md): columns, types, units, stock-flag evidence, open questions
 - [ADR 0001: DuckDB for analysis, PostgreSQL for serving](docs/adr/0001-duckdb-for-analysis-postgres-for-serving.md)
 - [ADR 0002: dbt for the SQL layer](docs/adr/0002-dbt-for-sql-layer.md)
+- [ADR 0003: demand-recovery method selection](docs/adr/0003-recovery-method-selection.md)
+- [Model card: hidden demand recovery](docs/model_card_demand_recovery.md)
+- [Status](docs/STATUS.md): current module, decisions, open items, next step
 - [Modelling rules](docs/modelling_rules.md): hours to model, censored sales, discount, day type, series labels
 - [CLAUDE.md](CLAUDE.md): project rules for contributors and AI assistants
