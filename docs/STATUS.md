@@ -91,6 +91,24 @@ started.
   - **Scoring-bias test:** the claim holds against c (shift(a) − shift(c) = −0.05 points,
     CI −0.06 to −0.03). Against b it does not hold, so it is an assumption there.
 
+- **ADR 0004 additions before LightGBM** (commit `6292a2c`):
+  - c vs a is a split result: raw sales is best on fully in-stock days and worst on partial
+    days;
+  - WAPE uses P50, and bias uses the mean forecast (the baselines' bias is unchanged);
+  - the LightGBM design and its 12-setting search, run on 28 May only.
+- **M4.3 done** (code `ef3f09d`; report `docs/results/module4/forecast_lgbm.md`).
+  - **Search:** the chosen setting is 31 leaves, min_data_in_leaf 100, 300 trees. All 12
+    settings scored within 10.55–10.65% pinball.
+  - **c does not beat b:** c − b = +0.10 points (CI +0.10 to +0.11), and c is better in 0 of
+    3 folds. c is better on fully in-stock days and b on partial days, so the result is
+    inconclusive. The target rule picks **b**.
+  - **`lgbm_b` passes every rule:**
+    - it beats `ma7_c` by 1.15 points of pooled pinball (CI −1.19 to −1.11), in all 3 folds;
+    - bias −0.83%;
+    - coverage 80.2% on fully in-stock days.
+
+    It is the provisional choice; TiDE (M4.4) is still to come.
+
 ## Next step
 
-**M4.3 waits for the project owner:** LightGBM on arms a, b and c.
+**M4.4 (TiDE) waits for the project owner.**
