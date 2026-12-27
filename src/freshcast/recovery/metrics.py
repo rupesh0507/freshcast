@@ -94,3 +94,31 @@ def breakdown(
     return {
         str(g): summarise(cube, cases, scores, labels == g) for g in sorted(set(labels.tolist()))
     }
+
+
+def bias_gap(
+    cube: Cube,
+    real: Cases,
+    real_scores: dict[str, F64],
+    sim: Cases,
+    sim_scores: dict[str, F64],
+) -> dict[str, Any]:
+    """C gap = bias on real Check C - bias on simulated C, with a store bootstrap that resamples
+    the same stores for both (stores missing from one set contribute zeros there)."""
+    s_real, s_sim = cube.store[real.series], cube.store[sim.series]
+    uniq = np.unique(np.concatenate([s_real, s_sim]))
+    ir, is_ = np.searchsorted(uniq, s_real), np.searchsorted(uniq, s_sim)
+    n = len(uniq)
+
+    def sums(idx: npt.NDArray[np.int64], v: F64) -> F64:
+        return np.bincount(idx, weights=v, minlength=n).astype(np.float64)
+
+    arrays = {
+        "e1": sums(ir, real_scores["err"]),
+        "t1": sums(ir, real_scores["t"]),
+        "e2": sums(is_, sim_scores["err"]),
+        "t2": sums(is_, sim_scores["t"]),
+    }
+    return cluster_bootstrap(
+        arrays, difference_of_ratios("e1", "t1", "e2", "t2"), "store"
+    ).as_dict()

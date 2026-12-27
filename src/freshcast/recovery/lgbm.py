@@ -1,11 +1,13 @@
 """Method 4: LightGBM with a count-style (Tweedie / Poisson) loss.
 
-Rows: one per unavailable (hidden) hour of a case, plus one "probe" row for the last available
-hour before a gap (used only for the separate missed-demand estimate).
+Rows: one per unavailable (hidden) hour of a case (training: one per TARGET hour).
 Features use ONLY: as-of history (days < d, via HistoryState / HistoryMeans) and the same
 day's AVAILABLE hours (before or after the gap). Never hidden hours, never later days.
-Training rows: fake gaps on fully in-stock Fit-train days. Early stopping and loss choice: Fit
-hold-out. Intervals: split-conformal on the Fit hold-out, binned by predicted hidden total.
+Method 4 training rows: fake gaps on fully in-stock Fit-train days. Method 4b (ADR 0003): the
+same features and settings, fake gaps on ALL non-NOS Fit-train days, targets only in really
+in-stock hours, rows weighted by 1 / P(still in stock) from hazard.py.
+Early stopping and loss choice: Fit hold-out. Intervals: split-conformal on the Fit hold-out,
+binned by predicted hidden total (weighted quantiles when weights are given).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import numpy.typing as npt
 
 from freshcast.recovery.cube import Cube
 from freshcast.recovery.fake import Cases
-from freshcast.recovery.methods import INTERVAL, Estimates, apply_rules, probe_hour
+from freshcast.recovery.methods import INTERVAL, Estimates, apply_rules
 from freshcast.recovery.state import DayStats
 
 F64 = npt.NDArray[np.float64]
@@ -78,7 +80,6 @@ class Rows:
     X: F32  # (R, F)
     case: I64  # (R,) case index
     hour: I64  # (R,) hour index
-    probe: npt.NDArray[np.bool_]  # (R,) True for the probe row of the missed-demand estimate
 
 
 def _neighbours(avail: npt.NDArray[np.bool_]) -> tuple[I64, I64]:
@@ -159,33 +160,15 @@ def build_rows(
     cell_mean: F64,
     trail7: F64,
     trail28: F64,
-    with_probe: bool,
+    targets_only: bool = False,
 ) -> Rows:
-    """Rows for the hidden hours (and optionally the probe hour) of cases `idx` on day d."""
+    """Rows for the hidden hours (training: only the target hours) of cases `idx` on day d.
+    Features always see the full unavailable mask, so they are the same either way."""
     u = cases.unavailable[idx]
     o = cases.observed[idx]
-    X, ci, hi = _row_block(cube, cases, idx, u, o, u, d, stats, cell_mean, trail7, trail28)
-    probe = np.zeros(len(ci), dtype=bool)
-    if with_probe:
-        j = probe_hour(cases)[idx]
-        has = j >= 0
-        if has.any():
-            pidx = idx[has]
-            u2 = cases.unavailable[pidx].copy()
-            o2 = cases.observed[pidx].copy()
-            r = np.arange(len(pidx))
-            u2[r, j[has]] = True  # treat the probe hour as unknown for its own features
-            o2[r, j[has]] = 0.0
-            tm = np.zeros_like(u2)
-            tm[r, j[has]] = True
-            X2, c2, h2 = _row_block(
-                cube, cases, pidx, u2, o2, tm, d, stats, cell_mean, trail7, trail28
-            )
-            X = np.concatenate([X, X2])
-            ci = np.concatenate([ci, c2])
-            hi = np.concatenate([hi, h2])
-            probe = np.concatenate([probe, np.ones(len(c2), dtype=bool)])
-    return Rows(X=X, case=ci, hour=hi, probe=probe)
+    tm = cases.scored[idx] if targets_only else u
+    X, ci, hi = _row_block(cube, cases, idx, u, o, tm, d, stats, cell_mean, trail7, trail28)
+    return Rows(X=X, case=ci, hour=hi)
 
 
 def concat(parts: list[Rows]) -> Rows:
@@ -194,13 +177,11 @@ def concat(parts: list[Rows]) -> Rows:
             np.zeros((0, len(FEATURES)), np.float32),
             np.zeros(0, np.int64),
             np.zeros(0, np.int64),
-            np.zeros(0, bool),
         )
     return Rows(
         X=np.concatenate([p.X for p in parts]),
         case=np.concatenate([p.case for p in parts]),
         hour=np.concatenate([p.hour for p in parts]),
-        probe=np.concatenate([p.probe for p in parts]),
     )
 
 
@@ -217,13 +198,14 @@ class TrainedModel:
     bin_q: F64 = field(default_factory=lambda: np.zeros((0, 2)))
 
 
-def _dataset(rows: Rows, y: F64, ref: Any = None) -> Any:
+def _dataset(rows: Rows, y: F64, ref: Any = None, weight: F64 | None = None) -> Any:
     import lightgbm as lgb
 
     cats = [FEATURES.index(c) for c in CATEGORICAL]
     return lgb.Dataset(
         rows.X,
         label=y,
+        weight=weight,
         feature_name=list(FEATURES),
         categorical_feature=cats,
         reference=ref,
@@ -232,16 +214,22 @@ def _dataset(rows: Rows, y: F64, ref: Any = None) -> Any:
 
 
 def train(
-    train_rows: Rows, y_train: F64, hold_rows: Rows, y_hold: F64, hold_case_total: Any
+    train_rows: Rows,
+    y_train: F64,
+    hold_rows: Rows,
+    y_hold: F64,
+    hold_case_total: Any,
+    w_train: F64 | None = None,
+    w_hold: F64 | None = None,
 ) -> TrainedModel:
     """Train each objective with early stopping on hold-out rows; keep the one with the lowest
-    hold-out case-level WAPE (hidden totals)."""
+    hold-out case-level WAPE (hidden totals; weighted when the caller's scorer is)."""
     import lightgbm as lgb
 
     best: TrainedModel | None = None
     scores: dict[str, float] = {}
-    dtrain = _dataset(train_rows, y_train)
-    dhold = _dataset(hold_rows, y_hold, dtrain)
+    dtrain = _dataset(train_rows, y_train, weight=w_train)
+    dhold = _dataset(hold_rows, y_hold, dtrain, weight=w_hold)
     for name, extra in OBJECTIVES:
         params = BASE_PARAMS | {"objective": name.split("_")[0]} | extra
         t0 = time.perf_counter()
@@ -275,7 +263,7 @@ def train(
 
 
 def predict_hourly(model: TrainedModel, cases: Cases, rows: Rows) -> tuple[F64, F64]:
-    """(expected (N, H) with predictions on hidden + probe hours, hidden totals (N,))."""
+    """(expected (N, H) with predictions on hidden hours, hidden totals (N,))."""
     pred = (
         model.booster.predict(rows.X, num_iteration=model.best_iteration)
         if len(rows.case)
@@ -287,24 +275,39 @@ def predict_hourly(model: TrainedModel, cases: Cases, rows: Rows) -> tuple[F64, 
     return expected, hidden_total
 
 
-def fit_conformal(model: TrainedModel, hidden_pred: F64, hidden_true: F64) -> None:
+def weighted_quantile(x: F64, w: F64, qs: tuple[float, ...]) -> F64:
+    """Quantiles of x under weights w (inverse of the weighted empirical CDF, midpoint rule)."""
+    order = np.argsort(x, kind="stable")
+    xs, ws = x[order], w[order]
+    cdf = (np.cumsum(ws) - 0.5 * ws) / ws.sum()
+    return np.asarray(np.interp(qs, cdf, xs), dtype=np.float64)
+
+
+def fit_conformal(
+    model: TrainedModel, hidden_pred: F64, hidden_true: F64, weights: F64 | None = None
+) -> None:
     """Residual quantiles (true - predicted hidden total) by bins of predicted total."""
     edges = np.unique(np.quantile(hidden_pred, np.linspace(0, 1, CONFORMAL_BINS + 1)))
     b = np.clip(np.searchsorted(edges, hidden_pred, side="right") - 1, 0, max(len(edges) - 2, 0))
     q = np.zeros((max(len(edges) - 1, 1), 2))
     for k in range(q.shape[0]):
         res = (hidden_true - hidden_pred)[b == k]
-        q[k] = np.quantile(res, INTERVAL) if len(res) else (0.0, 0.0)
+        if not len(res):
+            q[k] = (0.0, 0.0)
+        elif weights is None:
+            q[k] = np.quantile(res, INTERVAL)
+        else:
+            q[k] = weighted_quantile(res, weights[b == k], INTERVAL)
     model.bin_edges, model.bin_q = edges, q
 
 
-def estimate(model: TrainedModel, cases: Cases, rows: Rows) -> Estimates:
+def estimate(model: TrainedModel, cases: Cases, rows: Rows, name: str = "4_lightgbm") -> Estimates:
     expected, hidden = predict_hourly(model, cases, rows)
     edges = model.bin_edges
     b = np.clip(np.searchsorted(edges, hidden, side="right") - 1, 0, max(len(edges) - 2, 0))
     avail = (cases.observed * ~cases.unavailable).sum(axis=1)
     lo = avail + np.maximum(hidden + model.bin_q[b, 0], 0.0)
     hi = avail + np.maximum(hidden + model.bin_q[b, 1], 0.0)
-    est = apply_rules(cases, expected, lo, hi, "4_lightgbm")
+    est = apply_rules(cases, expected, lo, hi, name)
     est.expected = expected
     return est

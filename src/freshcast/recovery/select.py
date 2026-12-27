@@ -1,4 +1,7 @@
-"""Targets and the method-selection rule (fixed before any Module 3 results were seen).
+"""Targets and the method-selection rules.
+
+FIRST RULE (fixed before any Module 3 results were seen; selected method 4 at 2b18e05 and was
+overridden on Tune results, ADR 0003). Kept unchanged as the record; `select_v2` below replaced it.
 
 Targets (unchanged), each in BOTH Test A and Test B:
   - beats method 2 on WAPE, the 95% CI of the paired difference excluding zero (upper < 0);
@@ -95,3 +98,66 @@ def select(summary: dict[str, dict[str, Any]], pairs_a: dict[str, Any]) -> dict[
         log.append(f"no method meets every target; {path}: lowest Test A WAPE is method {chosen}")
         chosen = _apply_simpler_rule(chosen, eligible, wape_a, pairs_a, log)
     return {"selected": chosen, "path": path, "log": log, "targets": t}
+
+
+# ---------- the rule that replaced it (ADR 0003, fixed before method 4b was run) ----------
+
+CANDIDATES = ("3", "4b")
+C_GAP_MAX = 0.05
+
+
+def candidate_checks(s: dict[str, Any], gap: float | None) -> dict[str, bool]:
+    beats = all(
+        bool(s["diff_vs_2"].get(t) and s["diff_vs_2"][t]["ci95_hi"] < 0) for t in ("A", "B")
+    )
+    return {
+        "a_beats_method2_A_and_B": beats,
+        "b_bias_A_within_5pct": abs(s["A"]["bias"]["value"]) <= BIAS_MAX,
+        "c_gap_within_5_points": gap is not None and abs(gap) <= C_GAP_MAX,
+    }
+
+
+def select_v2(
+    summary: dict[str, dict[str, Any]], pairs_a: dict[str, Any], c_gap: dict[str, float]
+) -> dict[str, Any]:
+    """Candidates 3 and 4b. a) beat method 2 on WAPE in A and B (CI excludes 0); b) Test A bias
+    within +/-5%; c) C gap within +/-5 points. Both pass: keep 3 unless 4b is clearly better on
+    Test A. One passes: take it. Neither: smaller |C gap| among those passing a) and b).
+    None passes a) and b): STOP (selected = None)."""
+    cands = [m for m in CANDIDATES if m in summary]
+    checks = {m: candidate_checks(summary[m], c_gap.get(m)) for m in cands}
+    wape_a = {m: summary[m]["A"]["wape"]["value"] for m in summary}
+    passing = [m for m in cands if all(checks[m].values())]
+    log: list[str] = []
+    chosen: str | None
+    if len(passing) == 2:
+        path = "both_pass"
+        if clearly_better("4b", "3", wape_a, pairs_a):
+            chosen = "4b"
+            log.append("both pass; 4b cuts Test A WAPE by >= 5% with CI < 0: take 4b")
+        else:
+            chosen = "3"
+            log.append("both pass; 4b is not clearly better than 3 on Test A: keep 3")
+    elif len(passing) == 1:
+        path, chosen = "one_passes", passing[0]
+        log.append(f"only method {chosen} passes a), b) and c)")
+    else:
+        ab = [
+            m
+            for m in cands
+            if checks[m]["a_beats_method2_A_and_B"] and checks[m]["b_bias_A_within_5pct"]
+        ]
+        if ab:
+            path = "smaller_c_gap"
+            chosen = min(ab, key=lambda m: abs(c_gap.get(m, float("inf"))))
+            log.append(f"no candidate passes all three; smallest |C gap| among a)+b): {chosen}")
+        else:
+            path, chosen = "stop_none_pass_a_and_b", None
+            log.append("no candidate passes a) and b): STOP, nothing selected")
+    return {
+        "selected": chosen,
+        "path": path,
+        "log": log,
+        "checks": checks,
+        "c_gap": {m: c_gap.get(m) for m in cands},
+    }

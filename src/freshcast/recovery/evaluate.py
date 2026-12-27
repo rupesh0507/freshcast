@@ -1,11 +1,13 @@
 """`freshcast evaluate-recovery`: fake-stockout tests and scoring (TRAIN split only, Tune window).
 
-Settings for methods 3 and 4 are tuned on the Fit HOLD-OUT (last 14 Fit days) only; nothing is
-learned from Test A, B or C results. The Test window is refused.
+Settings for methods 3, 4 and 4b are tuned on the Fit HOLD-OUT (last 14 Fit days) only; the 4b
+stockout hazard is fit on Fit-train days. Nothing is learned from Test A, B or C results. The Test
+window is refused. Selection follows ADR 0003 (the first rule's result is kept as the record).
 """
 
 from __future__ import annotations
 
+import gc
 import random
 import time
 from collections.abc import Callable
@@ -20,7 +22,7 @@ from freshcast.analysis.db import AnalysisDB
 from freshcast.config import Settings
 from freshcast.logconfig import get_logger
 from freshcast.marts.build import peak_rss
-from freshcast.recovery import engine, fake, lgbm, method3, methods, metrics, noise, select
+from freshcast.recovery import engine, fake, hazard, lgbm, method3, methods, metrics, noise, select
 from freshcast.recovery.cube import DISCOUNT_CODES, Cube, load_cube
 from freshcast.recovery.fake import Cases
 from freshcast.recovery.history import history_means
@@ -38,8 +40,9 @@ F64 = npt.NDArray[np.float64]
 
 TIER_MIN_OBS = 10
 HOLDOUT_DAYS = 14
-K_GRID = (100.0, 300.0, 1000.0, 3000.0)
-KAPPA_GRID = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0)
+# Widened once (ADR 0003): k below 100 and kappa above 2.0 added. Fit hold-out only.
+K_GRID = (10.0, 30.0, 50.0, 100.0, 300.0, 1000.0, 3000.0)
+KAPPA_GRID = (0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0)
 C_GRID = (0.05, 0.1, 0.2, 0.3)
 M4_K = 300.0
 TRAIN_ROW_CAP = 4_500_000
@@ -48,9 +51,15 @@ METHOD_NAMES = {
     "2": "2 cell average",
     "3": "3 profile x day factor",
     "3f": "3 (full-days history, comparison)",
-    "4": "4 LightGBM",
+    "4": "4 LightGBM (fully in-stock days, comparison)",
+    "4b": "4b LightGBM, all days, weighted",
+    "4bu": "4b unweighted (comparison)",
 }
-AVAILABLE_METHODS = ("1", "2", "3", "4")
+AVAILABLE_METHODS = ("1", "2", "3", "4", "4b")
+SCORED_METHODS = ("1", "2", "3", "4", "4b", "4bu")
+# Simulated C on each Test A version; the rule uses the ~30% run-out version (ADR 0003).
+SIM_C = {"SC": "A", "SC30": "A30", "SC45": "A45"}
+SIM_C_RULE = "SC30"
 
 
 def sample_series(db: AnalysisDB, n: int | None, seed: int = fake.SEED) -> list[int] | None:
@@ -103,7 +112,12 @@ def tune_method3(
     for k in K_GRID:
         for kappa in KAPPA_GRID:
             w = [
-                _wape(cs, _hidden(cs, method3.estimate(cs, pre[n][version][k], kappa, 0.1)))
+                _wape(
+                    cs,
+                    _hidden(
+                        cs, method3.estimate(cs, pre[n][version][k], kappa, 0.1, intervals=False)
+                    ),
+                )
                 for n, cs in hold.items()
             ]
             grid.append(
@@ -124,12 +138,20 @@ def tune_method3(
         ]
         cov.append({"c": c, "coverage_A": cv[0], "coverage_B": cv[1], "mean": float(np.mean(cv))})
     best_c = min(cov, key=lambda x: abs(x["mean"] - 0.80))
+    edges = []
+    if best["k"] in (K_GRID[0], K_GRID[-1]):
+        edges.append(f"k = {best['k']} is on the grid edge")
+    if best["kappa"] in (KAPPA_GRID[0], KAPPA_GRID[-1]):
+        edges.append(f"kappa = {best['kappa']} is on the grid edge")
     return {
         "version": version,
         "k": best["k"],
         "kappa": best["kappa"],
         "c": best_c["c"],
         "alpha": best["kappa"] / best_c["c"],
+        "grid_edges_hit": edges,
+        "k_grid": list(K_GRID),
+        "kappa_grid": list(KAPPA_GRID),
         "grid": grid,
         "coverage_grid": cov,
     }
@@ -141,7 +163,8 @@ def _score(
     ests: dict[str, methods.Estimates],
     fit_days: list[int],
     with_groups: bool = True,
-) -> dict[str, Any]:
+    with_pairs: bool = True,
+) -> tuple[dict[str, Any], dict[str, dict[str, F64]]]:
     groups = _groups(cube, cases, fit_days) if with_groups else {}
     scores = {m: metrics.case_scores(cases, e) for m, e in ests.items()}
     out: dict[str, Any] = {"counts": cases.counts, "methods": {}, "pairs": {}}
@@ -153,40 +176,14 @@ def _score(
             "by": {g: metrics.breakdown(cube, cases, scores[m], lab) for g, lab in groups.items()},
         }
     ms = list(ests)
-    for i, a in enumerate(ms):
-        for b in ms[i + 1 :]:
-            out["pairs"][f"{b}-{a}"] = metrics.paired_wape_difference(
-                cube, cases, scores[b], scores[a]
-            )
-    t_total = float((cases.true * cases.scored).sum())
-    missed_total = float(cases.missed_in_runout.sum())
-    out["missed_in_runout_hour"] = {
-        "total": missed_total,
-        "share_of_scored_hidden_demand": missed_total / t_total if t_total else None,
-    }
+    if with_pairs:
+        for i, a in enumerate(ms):
+            for b in ms[i + 1 :]:
+                out["pairs"][f"{b}-{a}"] = metrics.paired_wape_difference(
+                    cube, cases, scores[b], scores[a]
+                )
     out["noise_floor_wape"] = noise.noise_floor((cases.true * cases.scored).sum(axis=1))
-    return out
-
-
-def _missed(cube: Cube, cases: Cases, ests: dict[str, methods.Estimates]) -> dict[str, Any]:
-    """Separate scoring of the missed-demand estimate for the last in-stock hour (Test A)."""
-    truth = cases.missed_in_runout
-    store = cube.store[cases.series]
-    uniq, inv = np.unique(store, return_inverse=True)
-    out: dict[str, Any] = {"true_total": float(truth.sum())}
-    s_t = np.bincount(inv, weights=truth, minlength=len(uniq)).astype(np.float64)
-    for m, e in ests.items():
-        est = methods.missed_estimate(cases, e)
-        s_abs = np.bincount(inv, weights=np.abs(est - truth), minlength=len(uniq)).astype(
-            np.float64
-        )
-        s_err = np.bincount(inv, weights=est - truth, minlength=len(uniq)).astype(np.float64)
-        out[m] = {
-            "estimated_total": float(est.sum()),
-            "wape": cluster_ratio(s_abs, s_t, "store").as_dict(),
-            "bias": cluster_ratio(s_err, s_t, "store").as_dict(),
-        }
-    return out
+    return out, scores
 
 
 def _all_estimates(
@@ -197,7 +194,7 @@ def _all_estimates(
     pas: engine.PassOutput,
     m3: dict[str, Any],
     m3f: dict[str, Any],
-    model: lgbm.TrainedModel | None,
+    models: dict[str, lgbm.TrainedModel],
     wanted: tuple[str, ...],
 ) -> dict[str, methods.Estimates]:
     ests: dict[str, methods.Estimates] = {}
@@ -211,8 +208,8 @@ def _all_estimates(
         ests["3f"] = method3.estimate(
             cases, pre["full_days"][m3f["k"]], m3f["kappa"], m3f["c"], "3_profile_full_days"
         )
-    if "4" in wanted and model is not None:
-        ests["4"] = lgbm.estimate(model, cases, pas.rows[name])
+    for m, model in models.items():
+        ests[m] = lgbm.estimate(model, cases, pas.rows[name], METHOD_NAMES[m])
     return ests
 
 
@@ -250,7 +247,8 @@ def _sellout(cube: Cube, s: dict[str, Any]) -> dict[str, Any]:
 
 
 def _cap_training(cases: Cases, cap: int, seed: int) -> Cases:
-    rows = cases.unavailable.sum(axis=1)
+    """Random whole cases until `cap` target rows (method 4: target = every hidden hour)."""
+    rows = cases.scored.sum(axis=1)
     if rows.sum() <= cap:
         return cases
     order = np.random.default_rng(seed).permutation(len(rows))
@@ -258,7 +256,82 @@ def _cap_training(cases: Cases, cap: int, seed: int) -> Cases:
     return engine.subset(cases, keep)
 
 
-def run_evaluation(  # noqa: PLR0915  (orchestration: one step per stage)
+def _training_cases(
+    cube: Cube,
+    expected_day: F64,
+    z: F64,
+    rfit: fake.RFit,
+    train_days: list[int],
+    donor_days: list[int],
+    all_days: bool,
+) -> Cases:
+    """Half A-style, half B-style training cases, capped (same settings for 4 and 4b)."""
+    half = TRAIN_ROW_CAP // 2
+    tr_a, _ = fake.build_test_a(cube, expected_day, z, rfit, train_days, all_days=all_days)
+    a = _cap_training(tr_a, half, 11)
+    del tr_a
+    tr_b = fake.build_test_b(cube, train_days, donor_days, seed=fake.SEED + 7, all_days=all_days)
+    b = _cap_training(tr_b, half, 12)
+    counts = {"A": a.counts, "B": tr_b.counts}
+    del tr_b
+    out = engine.concat_cases("train_all_days" if all_days else "train", [a, b])
+    out.counts = {"A_cases_kept": len(a.series), "B_cases_kept": len(b.series), **counts}
+    return out
+
+
+def _fit_lgbm(
+    train_rows: lgbm.Rows,
+    train_y: F64,
+    hold_cases: Cases,
+    hold_rows: lgbm.Rows,
+    w_train: F64 | None,
+    w_hold_rows: F64 | None,
+    case_w: F64 | None,
+) -> tuple[lgbm.TrainedModel, dict[str, Any]]:
+    """Train, pick the objective on hold-out case WAPE (complete cases, optionally weighted),
+    fit conformal intervals on the same cases."""
+    y_hold = hold_cases.true[hold_rows.case, hold_rows.hour]
+    t_hold = (hold_cases.true * hold_cases.scored).sum(axis=1)
+    complete = (hold_cases.scored == hold_cases.unavailable).all(axis=1)
+    cw = np.ones(len(t_hold)) if case_w is None else case_w
+    use = complete & np.isfinite(cw)
+    cw_u, t_u = cw[use], t_hold[use]
+
+    def hold_wape(pred: F64) -> float:
+        tot = np.bincount(hold_rows.case, weights=np.maximum(pred, 0), minlength=len(t_hold))
+        return float((cw_u * np.abs(tot[use] - t_u)).sum() / (cw_u * t_u).sum())
+
+    with peak_rss() as get_peak:
+        model = lgbm.train(train_rows, train_y, hold_rows, y_hold, hold_wape, w_train, w_hold_rows)
+        peak = get_peak()
+    _, hidden_pred = lgbm.predict_hourly(model, hold_cases, hold_rows)
+    lgbm.fit_conformal(model, hidden_pred[use], t_u, None if case_w is None else cw_u)
+    info = {
+        "objective": model.objective,
+        "best_iteration": model.best_iteration,
+        "holdout_wape_by_objective": model.holdout_wape,
+        "train_seconds_chosen": model.train_seconds,
+        "train_rows": model.train_rows,
+        "holdout_rows": len(y_hold),
+        "holdout_complete_cases": int(use.sum()),
+        "peak_rss_mb_during_training": round(peak),
+        "top_features": sorted(model.feature_gain.items(), key=lambda kv: -kv[1])[:10],
+        "features": list(lgbm.FEATURES),
+    }
+    return model, info
+
+
+def _pairs_both_ways(pairs: dict[str, Any]) -> dict[str, Any]:
+    out = dict(pairs)
+    for key, v in pairs.items():
+        a, b = key.split("-")
+        out.setdefault(
+            f"{b}-{a}", {"value": -v["value"], "ci95_lo": -v["ci95_hi"], "ci95_hi": -v["ci95_lo"]}
+        )
+    return out
+
+
+def run_evaluation(  # noqa: PLR0912, PLR0915  (orchestration: one step per stage)
     settings: Settings,
     window: str = "tune",
     wanted: tuple[str, ...] = AVAILABLE_METHODS,
@@ -273,6 +346,13 @@ def run_evaluation(  # noqa: PLR0915  (orchestration: one step per stage)
         raise ValueError(f"unknown methods {unknown}; available: {AVAILABLE_METHODS}")
     started = time.perf_counter()
     timings: dict[str, float] = {}
+
+    def lap(key: str, t0: float) -> float:
+        t1 = time.perf_counter()
+        timings[key] = round(t1 - t0, 1)
+        log.info("evaluate_recovery.stage", stage=key, seconds=timings[key])
+        return t1
+
     with peak_rss() as get_peak:
         db = AnalysisDB(settings.marts_db, settings.duckdb_memory_limit, settings.duckdb_threads)
         try:
@@ -281,7 +361,7 @@ def run_evaluation(  # noqa: PLR0915  (orchestration: one step per stage)
             cube = load_cube(db, series)
         finally:
             db.close()
-        timings["load"] = time.perf_counter() - started
+        t = lap("load", started)
         dates = cube.dates
         fit_days = window_days("fit", dates)
         target = window_days(window, dates)
@@ -301,111 +381,181 @@ def run_evaluation(  # noqa: PLR0915  (orchestration: one step per stage)
         r28 = fake.fit_r(cube, e28, calib_days, real_fit)
 
         test_a, sell = fake.build_test_a(cube, hist.expected_day, z, rfit, target)
-        test_b = fake.build_test_b(cube, target, fit_days)
-        check_c = fake.build_check_c(cube, target)
-        a30, _ = fake.build_test_a(cube, hist.expected_day, z, r30, target)
-        a45, _ = fake.build_test_a(cube, hist.expected_day, z, r45, target)
-        a28, _ = fake.build_test_a(cube, e28, z, r28, target)
-        hold_a, _ = fake.build_test_a(cube, hist.expected_day, z, rfit, holdout)
-        hold_b = fake.build_test_b(cube, holdout, fit_train)
-        train_cases: Cases | None = None
-        if "4" in wanted:
-            tr_a, _ = fake.build_test_a(cube, hist.expected_day, z, rfit, train_days)
-            tr_b = fake.build_test_b(cube, train_days, fit_train, seed=fake.SEED + 7)
-            half = TRAIN_ROW_CAP // 2
-            train_cases = engine.concat_cases(
-                "train", [_cap_training(tr_a, half, 11), _cap_training(tr_b, half, 12)]
-            )
-        sets = {
+        sets: dict[str, Cases] = {
             "A": test_a,
-            "B": test_b,
-            "C": check_c,
-            "A30": a30,
-            "A45": a45,
-            "A28": a28,
-            "HA": hold_a,
-            "HB": hold_b,
+            "B": fake.build_test_b(cube, target, fit_days),
+            "C": fake.build_check_c(cube, target),
+            "A30": fake.build_test_a(cube, hist.expected_day, z, r30, target)[0],
+            "A45": fake.build_test_a(cube, hist.expected_day, z, r45, target)[0],
+            "A28": fake.build_test_a(cube, e28, z, r28, target)[0],
+            "HA": fake.build_test_a(cube, hist.expected_day, z, rfit, holdout)[0],
+            "HB": fake.build_test_b(cube, holdout, fit_train),
         }
-        timings["cases"] = time.perf_counter() - started - timings["load"]
+        for sc, a_name in SIM_C.items():
+            sets[sc] = fake.simulated_check_c(sets[a_name])
+        train_sets: dict[str, Cases] = {}
+        if "4" in wanted:
+            train_sets["4"] = _training_cases(
+                cube, hist.expected_day, z, rfit, train_days, fit_train, all_days=False
+            )
+        t = lap("cases", t)
 
-        pas = engine.run_pass(cube, hist, sets, train_cases, K_GRID, M4_K)
-        timings["pass"] = pas.seconds
-        hold = {"A": hold_a, "B": hold_b}
-        hold_pre = {"A": pas.pre3["HA"], "B": pas.pre3["HB"]}
-        m3 = tune_method3(hold, hold_pre, "visible_share") if "3" in wanted else {}
-        m3f = tune_method3(hold, hold_pre, "full_days") if "3" in wanted else {}
+        # Method 4b: hazard, weights and the checks BEFORE any 4b training (ADR 0003)
+        hz_info: dict[str, Any] = {}
+        wchecks: dict[str, Any] = {}
+        weights: dict[str, Any] = {}
+        hold_4b: Cases | None = None
+        if "4b" in wanted:
+            tau = fake.first_stockout(cube)
+            hz = hazard.fit(cube, hist, tau, train_days, seed=fake.SEED)
+            hz_info = hz.info
+            cl = hazard.cum_log_survival(hz, cube, hist, tau, train_days + holdout)
+            train_4b = _training_cases(
+                cube, hist.expected_day, z, rfit, train_days, fit_train, all_days=True
+            )
+            hold_4b = engine.concat_cases(
+                "hold_all_days",
+                [
+                    fake.build_test_a(cube, hist.expected_day, z, rfit, holdout, all_days=True)[0],
+                    fake.build_test_b(cube, holdout, fit_train, all_days=True),
+                ],
+            )
+            w_train_m = hazard.target_weights(train_4b, cl)
+            w_hold_m = hazard.target_weights(hold_4b, cl)
+            cap = hazard.cap_value(w_train_m)
+            wchecks = hazard.checks(cube, hist, tau, cl, holdout, cap, w_train_m, w_hold_m)
+            del cl, tau
+            weights = {
+                "train": w_train_m,
+                "hold": w_hold_m,
+                "cap": cap,
+                "hold_case": np.minimum(hazard.complete_case_weight(hold_4b, w_hold_m), cap),
+            }
+            wchecks["train_cases"] = train_4b.counts
+            wchecks["hold_cases"] = len(hold_4b.series)
+            if wchecks["passed"]:
+                train_sets["4b"] = train_4b
+                train_sets["H4b"] = hold_4b
+            else:
+                log.warning(
+                    "evaluate_recovery.weight_checks_failed",
+                    worse=wchecks["covariates_worse_after_weighting"],
+                )
+            gc.collect()
+            t = lap("hazard_and_weight_checks", t)
 
-        model = None
+        hold = {"A": sets["HA"], "B": sets["HB"]}
+
+        def tuner(pre: engine.Pre3Sets) -> dict[str, dict[str, Any]]:
+            hp = {"A": pre["HA"], "B": pre["HB"]}
+            return {v: tune_method3(hold, hp, v) for v in engine.VERSIONS}
+
+        pas = engine.run_pass(
+            cube,
+            hist,
+            sets,
+            train_sets,
+            K_GRID,
+            M4_K,
+            tune=tuner if "3" in wanted else None,
+            tune_sets=("HA", "HB") if "3" in wanted else (),
+        )
+        timings["pass"] = round(pas.seconds, 1)
+        t = time.perf_counter()
+        m3 = pas.tuned.get("visible_share", {})
+        m3f = pas.tuned.get("full_days", {})
+
+        models: dict[str, lgbm.TrainedModel] = {}
         m4_info: dict[str, Any] = {}
-        if "4" in wanted and pas.train_rows is not None and pas.train_y is not None:
-            hold_all = engine.concat_cases("hold", [hold_a, hold_b])
+        if "4" in wanted and "4" in pas.train_rows:
+            hold_all = engine.concat_cases("hold", [sets["HA"], sets["HB"]])
             ha, hb = pas.rows["HA"], pas.rows["HB"]
             both = lgbm.concat([ha, hb])
-            case_idx = np.concatenate([ha.case, hb.case + len(hold_a.series)])
-            keep = ~both.probe
-            hidden_rows = lgbm.Rows(both.X[keep], case_idx[keep], both.hour[keep], both.probe[keep])
-            y_hold = hold_all.true[hidden_rows.case, hidden_rows.hour]
-            t_hold = (hold_all.true * hold_all.scored).sum(axis=1)
-
-            def hold_wape(pred: F64) -> float:
-                tot = np.bincount(
-                    hidden_rows.case, weights=np.maximum(pred, 0), minlength=len(t_hold)
-                )
-                return float(np.abs(tot - t_hold).sum() / t_hold.sum())
-
-            t0 = time.perf_counter()
-            with peak_rss() as get_train_peak:
-                model = lgbm.train(pas.train_rows, pas.train_y, hidden_rows, y_hold, hold_wape)
-                train_peak = get_train_peak()
-            timings["lightgbm_all_objectives"] = time.perf_counter() - t0
-            _, hidden_pred = lgbm.predict_hourly(model, hold_all, hidden_rows)
-            lgbm.fit_conformal(model, hidden_pred, t_hold)
-            m4_info = {
-                "objective": model.objective,
-                "best_iteration": model.best_iteration,
-                "holdout_wape_by_objective": model.holdout_wape,
-                "train_seconds_chosen": model.train_seconds,
-                "train_rows": model.train_rows,
-                "peak_rss_mb_during_training": round(train_peak),
-                "top_features": sorted(model.feature_gain.items(), key=lambda kv: -kv[1])[:10],
-                "features": list(lgbm.FEATURES),
-            }
+            hold_rows = lgbm.Rows(
+                both.X, np.concatenate([ha.case, hb.case + len(sets["HA"].series)]), both.hour
+            )
+            models["4"], m4_info["4"] = _fit_lgbm(
+                pas.train_rows.pop("4"), pas.train_y.pop("4"), hold_all, hold_rows, None, None, None
+            )
+            t = lap("lightgbm_4", t)
+        if "4b" in pas.train_rows and hold_4b is not None:
+            tr, ty = pas.train_rows.pop("4b"), pas.train_y.pop("4b")
+            hr = pas.train_rows.pop("H4b")
+            pas.train_y.pop("H4b")
+            cap = weights["cap"]
+            w_tr = np.minimum(weights["train"][tr.case, tr.hour], cap)
+            w_hr = np.minimum(weights["hold"][hr.case, hr.hour], cap)
+            models["4b"], m4_info["4b"] = _fit_lgbm(
+                tr, ty, hold_4b, hr, w_tr, w_hr, weights["hold_case"]
+            )
+            t = lap("lightgbm_4b", t)
+            models["4bu"], m4_info["4bu"] = _fit_lgbm(tr, ty, hold_4b, hr, None, None, None)
+            t = lap("lightgbm_4b_unweighted", t)
+            del tr, ty, hr
+        weights.clear()
+        gc.collect()
 
         results: dict[str, Any] = {}
-        all_ests: dict[str, dict[str, methods.Estimates]] = {}
-        for name in ("A", "B", "C", "A30", "A45", "A28"):
+        scores: dict[str, dict[str, dict[str, F64]]] = {}
+        for name in ("A", "B", "C", "A30", "A45", "A28", *SIM_C):
             cs = sets[name]
-            ests = _all_estimates(cube, hist, cs, name, pas, m3, m3f, model, wanted)
-            if name == "C":
+            ests = _all_estimates(cube, hist, cs, name, pas, m3, m3f, models, wanted)
+            if name == "C" or name in SIM_C:
                 ests.pop("1", None)
-            all_ests[name] = ests
-            results[name] = _score(cube, cs, ests, fit_days, with_groups=name in ("A", "B", "C"))
-        results["A"]["missed_estimate"] = _missed(cube, test_a, all_ests["A"])
-        results["B"]["missed_estimate_false_add"] = {
-            m: float(methods.missed_estimate(test_b, e).sum()) for m, e in all_ests["B"].items()
-        }
+            results[name], scores[name] = _score(
+                cube,
+                cs,
+                ests,
+                fit_days,
+                with_groups=name in ("A", "B", "C"),
+                with_pairs=name in ("A", "B"),
+            )
+        t = lap("scoring", t)
+
+        sim_c: dict[str, Any] = {}
+        for sc, a_name in SIM_C.items():
+            gaps = {}
+            for m in results["C"]["methods"]:
+                if m in scores[sc]:
+                    gaps[m] = metrics.bias_gap(
+                        cube, sets["C"], scores["C"][m], sets[sc], scores[sc][m]
+                    )
+            sim_c[sc] = {"from": a_name, "counts": sets[sc].counts, "c_gap": gaps}
 
         summary: dict[str, dict[str, Any]] = {}
-        for m in [x for x in select.ORDER if x in all_ests["A"]]:
+        for m in [x for x in SCORED_METHODS if x in results["A"]["methods"]]:
             summary[m] = {
                 "A": results["A"]["methods"][m]["overall"],
                 "B": results["B"]["methods"][m]["overall"],
-                "diff_vs_2": {t: results[t]["pairs"].get(f"{m}-2") for t in ("A", "B")},
+                "diff_vs_2": {tt: results[tt]["pairs"].get(f"{m}-2") for tt in ("A", "B")},
             }
-        pairs_a = dict(results["A"]["pairs"])
-        for key, v in list(pairs_a.items()):
-            a, b = key.split("-")
-            pairs_a.setdefault(
-                f"{b}-{a}",
-                {"value": -v["value"], "ci95_lo": -v["ci95_hi"], "ci95_hi": -v["ci95_lo"]},
-            )
-        selection = select.select(summary, pairs_a)
+        pairs_a = _pairs_both_ways(results["A"]["pairs"])
+        first = select.select({m: summary[m] for m in select.ORDER if m in summary}, pairs_a)
+        by_version: dict[str, Any] = {}
+        for sc in SIM_C:
+            gap = {m: g["value"] for m, g in sim_c[sc]["c_gap"].items()}
+            if "4b" in wanted and "4b" not in summary:
+                by_version[sc] = {
+                    "selected": None,
+                    "path": "stop_weight_checks_failed",
+                    "log": ["weighting made the mix worse: 4b not trained (ADR 0003)"],
+                    "checks": {},
+                    "c_gap": gap,
+                }
+            else:
+                by_version[sc] = select.select_v2(summary, pairs_a, gap)
+        selection = dict(by_version[SIM_C_RULE])
+        selection["sim_c_version"] = SIM_C_RULE
+        selection["targets"] = select.targets(summary)
+        picks = {sc: v["selected"] for sc, v in by_version.items()}
+        selection["selected_by_version"] = picks
+        selection["changes_between_versions"] = len(set(picks.values())) > 1
         ranks = {}
         for name in ("A", "A30", "A45", "A28"):
             w = {
                 m: results[name]["methods"][m]["overall"]["wape"]["value"]
                 for m in results[name]["methods"]
-                if m in select.ORDER
+                if m in SCORED_METHODS
             }
             ranks[name] = sorted(w, key=lambda m: w[m])
         diagnostics = {
@@ -420,7 +570,7 @@ def run_evaluation(  # noqa: PLR0915  (orchestration: one step per stage)
         "run_at_utc": now().isoformat(),
         "code": code_version().model_dump(),
         "dataset_revision": settings.hf_revision,
-        "stage": "Methods 1-4, Tune window only (settings tuned on the Fit hold-out)",
+        "stage": "Methods 1-4 and 4b, Tune window only (settings tuned on the Fit hold-out)",
         "window": window,
         "n_series": len(cube.series_ids),
         "series_sample": series_sample,
@@ -447,14 +597,18 @@ def run_evaluation(  # noqa: PLR0915  (orchestration: one step per stage)
             },
         },
         "method3": {"visible_share": m3, "full_days": m3f},
-        "method4": m4_info,
+        "lightgbm": m4_info,
+        "hazard": hz_info,
+        "weight_checks": wchecks,
         "results": results,
+        "sim_c": sim_c,
         "summary": summary,
         "selection": selection,
+        "selection_by_sim_c_version": by_version,
+        "selection_first_rule": first,
         "sensitivity_ranking": ranks,
         "sellout_vs_not": _sellout(cube, sell),
         "diagnostics": diagnostics,
-        "runtime_seconds": {k: round(v, 1) for k, v in timings.items()}
-        | {"total": round(time.perf_counter() - started, 1)},
+        "runtime_seconds": timings | {"total": round(time.perf_counter() - started, 1)},
         "peak_rss_mb": round(peak),
     }

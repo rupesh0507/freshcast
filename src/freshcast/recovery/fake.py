@@ -6,12 +6,16 @@ Test A (depletion, main): stock is set BEFORE looking at the day's sales:
     depend on the day's sales. Real sales are subtracted hour by hour; a stockout happens only
     if and when stock runs out. Days that never run out are counted, not tested.
     The run-out hour keeps its partial sale and LOOKS IN STOCK to the methods (they are never
-    told it is partial). Only the hours after it are scored; demand missed inside it is
-    reported separately.
+    told it is partial). Only the hours after it are scored.
 Test B (real patterns): the full hourly stockout pattern of a real stockout day (same
     category and day type, donor days from Fit) is copied onto a fully in-stock day.
 Check C (diagnostic): on REAL stockout days, in-stock hours that end at least 3 hours before
-    the first stockout are hidden and recovered.
+    the first stockout are hidden and recovered. Simulated C applies the same hiding to Test A
+    fake sell-out days, to measure how much selection alone moves Check C (ADR 0003).
+all_days=True (method 4b training, ADR 0003): the same fake gaps on every non-NOS day, including
+    days that later sold out. A case is kept only if every visible hour is really in stock, the
+    hours shown as unavailable are exactly the fake gap (never real flags), and only hidden
+    hours before the real first stockout are scored (targets).
 Hour index i covers hour FIRST_HOUR + i.
 """
 
@@ -45,9 +49,8 @@ class Cases:
     observed: F64  # (N, H) sales shown to methods (0 where unavailable)
     unavailable: B  # (N, H) hours shown to methods as stocked out
     scored: B  # (N, H) hours whose hidden demand is scored
-    missed_in_runout: F64  # (N,) demand missed inside the run-out hour (Test A only)
     pattern: list[str] = field(default_factory=list)
-    counts: dict[str, int] = field(default_factory=dict)
+    counts: dict[str, Any] = field(default_factory=dict)
 
     @property
     def start_index(self) -> I64:
@@ -83,6 +86,21 @@ def fully_in_stock(cube: Cube, days: list[int]) -> tuple[I64, I64]:
     """(series, day) pairs with no flag in the modelled hours and no NOS label."""
     sub = cube.stockout[:, days, :].any(axis=2) | cube.nos[:, days]
     si, dj = np.nonzero(~sub)
+    return si.astype(np.int64), np.asarray(days, dtype=np.int64)[dj]
+
+
+def first_stockout(cube: Cube) -> I64:
+    """(S, D) index of the first flagged modelled hour; N_HOURS if none. NOS days get -1."""
+    st = cube.stockout
+    tau = np.where(st.any(axis=2), st.argmax(axis=2), N_HOURS).astype(np.int64)
+    return np.where(cube.nos, -1, tau)
+
+
+def candidate_days(cube: Cube, days: list[int], all_days: bool) -> tuple[I64, I64]:
+    """Fully in-stock (series, day) pairs, or every non-NOS pair when all_days."""
+    if not all_days:
+        return fully_in_stock(cube, days)
+    si, dj = np.nonzero(~cube.nos[:, days])
     return si.astype(np.int64), np.asarray(days, dtype=np.int64)[dj]
 
 
@@ -168,9 +186,9 @@ def stock_level(expected_day: F64, z: F64, fit: RFit) -> F64:
 
 
 def build_test_a(
-    cube: Cube, expected_day: F64, z: F64, fit: RFit, days: list[int]
+    cube: Cube, expected_day: F64, z: F64, fit: RFit, days: list[int], all_days: bool = False
 ) -> tuple[Cases, dict[str, Any]]:
-    si, di = fully_in_stock(cube, days)
+    si, di = candidate_days(cube, days, all_days)
     e = expected_day[si, di]
     no_history = ~(np.isfinite(e) & (e > 0))
     counts = {"fully_in_stock_days": len(si), "no_expected_demand": int(no_history.sum())}
@@ -186,21 +204,25 @@ def build_test_a(
         "ran_out_in_last_hour": int(last.sum()),
     }
     case = ~never & ~last
-    counts["test_cases"] = int(case.sum())
+    tau = first_stockout(cube)[si, di]
+    if all_days:  # every visible hour (0..run-out) must really be in stock
+        case &= tau > runout
+        counts["real_stockout_before_fake_runout"] = int((~never & ~last & (tau <= runout)).sum())
     idx = np.arange(N_HOURS)[None, :]
     k = runout[case][:, None]
-    scored = idx > k
-    t_case = true[case]
-    missed = t_case[np.arange(len(k)), k[:, 0]] - observed[case][np.arange(len(k)), k[:, 0]]
+    hidden = idx > k
+    scored = hidden & (idx < tau[case][:, None])  # never a really flagged hour
+    keep = scored.any(axis=1)
+    counts["test_cases"] = int(keep.sum())
+    rows = np.nonzero(case)[0][keep]
     cases = Cases(
-        name="A_depletion",
-        series=si[case],
-        day=di[case],
-        true=t_case,
-        observed=observed[case],
-        unavailable=scored.copy(),  # the run-out hour itself is shown as in stock
-        scored=scored,
-        missed_in_runout=missed,
+        name="A_depletion_all_days" if all_days else "A_depletion",
+        series=si[rows],
+        day=di[rows],
+        true=true[rows],
+        observed=observed[rows],
+        unavailable=hidden[keep],  # the run-out hour itself is shown as in stock
+        scored=scored[keep],
         counts=counts,
     )
     sold_out = ~never
@@ -236,7 +258,9 @@ def classify_pattern(mask: B) -> str:
     return "midday"
 
 
-def build_test_b(cube: Cube, days: list[int], donor_days: list[int], seed: int = SEED) -> Cases:
+def build_test_b(
+    cube: Cube, days: list[int], donor_days: list[int], seed: int = SEED, all_days: bool = False
+) -> Cases:
     st = cube.stockout[:, donor_days, :]
     donor_ok = st.any(axis=2) & ~cube.nos[:, donor_days]
     ds, dd = np.nonzero(donor_ok)
@@ -245,7 +269,7 @@ def build_test_b(cube: Cube, days: list[int], donor_days: list[int], seed: int =
     order = np.argsort(keys, kind="stable")
     keys_sorted = keys[order]
 
-    si, di = fully_in_stock(cube, days)
+    si, di = candidate_days(cube, days, all_days)
     target_keys = cube.category[si] * 2 + cube.day_type[di]
     lo = np.searchsorted(keys_sorted, target_keys, side="left")
     hi = np.searchsorted(keys_sorted, target_keys, side="right")
@@ -255,22 +279,29 @@ def build_test_b(cube: Cube, days: list[int], donor_days: list[int], seed: int =
     pick = order[np.minimum(lo + (u * (hi - lo)).astype(np.int64), len(order) - 1)]
     si, di, pick = si[has], di[has], pick[has]
     mask = cube.stockout[ds[pick], donor_day[pick], :]
+    tau = first_stockout(cube)[si, di]
+    idx = np.arange(N_HOURS)[None, :]
+    last_visible = np.where(~mask, idx, -1).max(axis=1)
+    scored = mask & (idx < tau[:, None])  # never a really flagged hour
+    keep = (tau > last_visible) & scored.any(axis=1)  # every visible hour really in stock
+    counts = {
+        "candidate_days": len(has),
+        "no_donor": int((~has).sum()),
+        "visible_hour_really_flagged": int((tau <= last_visible).sum()),
+        "test_cases": int(keep.sum()),
+    }
+    si, di, mask, scored = si[keep], di[keep], mask[keep], scored[keep]
     true = cube.sales[si, di, :]
     return Cases(
-        name="B_real_pattern",
+        name="B_real_pattern_all_days" if all_days else "B_real_pattern",
         series=si,
         day=di,
         true=true,
         observed=np.where(mask, 0.0, true),
         unavailable=mask,
-        scored=mask.copy(),
-        missed_in_runout=np.zeros(len(si)),
+        scored=scored,
         pattern=[classify_pattern(m) for m in mask],
-        counts={
-            "fully_in_stock_days": len(has),
-            "no_donor": int((~has).sum()),
-            "test_cases": int(has.sum()),
-        },
+        counts=counts,
     )
 
 
@@ -298,8 +329,28 @@ def build_check_c(cube: Cube, days: list[int]) -> Cases:
         observed=np.where(hidden, 0.0, true),  # real flagged hours keep their real sales
         unavailable=unavailable,
         scored=hidden,
-        missed_in_runout=np.zeros(len(si)),
         counts={"real_stockout_days": int(any_flag.sum()), "test_cases": int(ok.sum())},
+    )
+
+
+def simulated_check_c(a: Cases) -> Cases:
+    """Check C's hiding applied to Test A fake sell-out days: f = first hidden hour (the hour
+    after the run-out hour); hide in-stock hours with index <= f - 4 (ending >= 3 h before the
+    fake stockout); score only those. Cases need f >= 4, as in Check C."""
+    f = a.unavailable.argmax(axis=1)
+    ok = a.unavailable.any(axis=1) & (f >= CHECK_C_GAP + 1)
+    rows = np.nonzero(ok)[0]
+    idx = np.arange(N_HOURS)[None, :]
+    hidden = idx <= (f[rows] - CHECK_C_GAP - 1)[:, None]
+    return Cases(
+        name=f"sim_C_{a.name}",
+        series=a.series[rows],
+        day=a.day[rows],
+        true=a.true[rows],
+        observed=np.where(hidden, 0.0, a.observed[rows]),
+        unavailable=hidden | a.unavailable[rows],
+        scored=hidden,
+        counts={"fake_sellout_days": len(a.series), "test_cases": len(rows)},
     )
 
 

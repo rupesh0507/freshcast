@@ -57,6 +57,7 @@ ignore = ["PLR0913", "PLR0917", "PLR2004", "PLC0415"]  # PLC0415: lazy imports k
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["PLR2004", "S101"]
 "src/freshcast/recovery/lgbm.py" = ["N806"]  # X = feature matrix (ML convention)
+"src/freshcast/recovery/hazard.py" = ["N803", "N806"]  # X = feature matrix (ML convention)
 
 [tool.mypy]
 python_version = "3.11"

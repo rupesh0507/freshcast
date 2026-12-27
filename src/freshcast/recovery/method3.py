@@ -41,7 +41,15 @@ class Pre3:
         return cls(np.zeros(n), np.zeros((n, n_hours), dtype=np.float32))
 
 
-def estimate(cases: Cases, pre: Pre3, kappa: float, c: float, name: str = "3_profile") -> Estimates:
+def estimate(
+    cases: Cases,
+    pre: Pre3,
+    kappa: float,
+    c: float,
+    name: str = "3_profile",
+    intervals: bool = True,
+) -> Estimates:
+    """intervals=False skips the NegBin quantiles (lo = hi = point): the WAPE grid only."""
     vis = ~cases.unavailable
     prof = pre.profile.astype(np.float64)
     e = pre.level[:, None] * prof
@@ -50,6 +58,10 @@ def estimate(cases: Cases, pre: Pre3, kappa: float, c: float, name: str = "3_pro
     mu_h = (e * cases.unavailable).sum(axis=1)
     f = (kappa + y) / (kappa + mu_v)
     expected = f[:, None] * e
+    if not intervals:
+        est = apply_rules(cases, expected, np.zeros(len(y)), np.zeros(len(y)), name)
+        est.expected = expected
+        return est
     alpha = kappa / c
     r = alpha + y / c
     b = alpha + mu_v / c

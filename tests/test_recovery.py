@@ -27,6 +27,7 @@ TIMING_KEYS = {
     "code",
     "train_seconds_chosen",
     "peak_rss_mb_during_training",
+    "fit_seconds",
 }  # wall-clock values, not results
 H = N_HOURS
 
@@ -204,7 +205,7 @@ def test_metrics_hand_case() -> None:
     scored = np.zeros((2, H), dtype=bool)
     scored[:, 10] = True
     cases = Cases("t", np.array([0, 1]), np.array([3, 3]), true, np.zeros((2, H)), scored,
-                  scored.copy(), np.zeros(2))  # fmt: skip
+                  scored.copy())  # fmt: skip
     hourly = np.zeros((2, H))
     hourly[:, 10] = [3.0, 3.0]  # errors +1 and -1
     est = methods.Estimates("x", hourly, hourly.sum(1), np.array([2.5, 3.5]), np.array([3.5, 5.0]))
@@ -254,10 +255,45 @@ def test_evaluate_recovery_end_to_end_and_repeatable(project: Settings) -> None:
     assert a["window"] == "tune"
     assert a["results"]["A"]["counts"]["candidate_days"] >= 0
     assert {"1", "2", "3", "3f", "4"} <= set(a["results"]["B"]["methods"])
-    assert a["selection"]["selected"] in {"1", "2", "3", "4"}
+    assert a["selection_first_rule"]["selected"] in {"1", "2", "3", "4"}
+    assert a["selection"]["selected"] in {"3", "4b", None}
+    assert a["selection"]["sim_c_version"] == "SC30"
+    assert set(a["sim_c"]) == {"SC", "SC30", "SC45"}
+    assert "passed" in a["weight_checks"]
+    if a["weight_checks"]["passed"]:
+        assert {"4b", "4bu"} <= set(a["results"]["A"]["methods"])
+    else:
+        assert a["selection"]["path"] == "stop_weight_checks_failed"
+    assert "missed_estimate" not in a["results"]["A"]
     assert "Check C" in render(a)
     b = run_evaluation(project, now=lambda: FIXED)
     _close(a, b)
+
+
+def test_evaluate_trains_4b_when_weight_checks_pass(
+    project: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tiny fixture fails the balance check (STOP path above); force a pass to run the
+    weighted and unweighted 4b training, scoring and selection end to end."""
+    from freshcast.recovery import hazard
+
+    real = hazard.checks
+
+    def passing(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        out = real(*args, **kwargs)
+        out["passed"] = True
+        return out
+
+    monkeypatch.setattr(hazard, "checks", passing)
+    _fixture(project)
+    a = run_evaluation(project, now=lambda: FIXED)
+    assert {"4b", "4bu"} <= set(a["results"]["A"]["methods"])
+    assert {"4b", "4bu"} <= set(a["results"]["C"]["methods"])
+    assert set(a["lightgbm"]) == {"4", "4b", "4bu"}
+    assert a["selection"]["path"] != "stop_weight_checks_failed"
+    assert "4b-3" in a["results"]["A"]["pairs"]
+    assert "4b" in a["sim_c"]["SC30"]["c_gap"]
+    assert "Method 4b training weights" in render(a)
 
 
 def test_evaluate_refuses_test_window_and_unbuilt_methods(project: Settings) -> None:

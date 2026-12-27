@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from freshcast.recovery import engine, fake, method3, methods, noise, select
+from freshcast.recovery import engine, fake, method3, noise, select
 from freshcast.recovery.cube import Cube
 from freshcast.recovery.fake import Cases
 from freshcast.recovery.history import history_means
@@ -37,7 +37,7 @@ def _cube(n_s: int = 4, n_d: int = 30, seed: int = 0) -> Cube:
 def _one_case(observed: Any, unavailable: Any) -> Cases:
     o = np.asarray(observed, dtype=float)[None, :]
     u = np.asarray(unavailable, dtype=bool)[None, :]
-    return Cases("t", np.array([0]), np.array([0]), o.copy(), o, u, u.copy(), np.zeros(1))
+    return Cases("t", np.array([0]), np.array([0]), o.copy(), o, u, u.copy())
 
 
 # ---------- method 3 ----------
@@ -74,7 +74,6 @@ def test_method3_rules_and_interval() -> None:
         obs,
         u,
         u.copy(),
-        np.zeros(50),
     )
     pre = Pre3(level=rng.uniform(0.5, 3, 50), profile=np.full((50, H), 1 / H, dtype=np.float32))
     est = method3.estimate(cases, pre, kappa=0.3, c=0.1)
@@ -128,7 +127,7 @@ def test_lgbm_features_ignore_hidden_hours_and_later_days() -> None:
     days = [25]  # one case day: its hidden hours must not reach its own features
     cases = fake.build_test_b(cube, days, donor_days=list(range(5, 15)))
     hist = history_means(cube, set(range(30)))
-    out1 = engine.run_pass(cube, hist, {"B": cases}, None, (300.0,), 300.0)
+    out1 = engine.run_pass(cube, hist, {"B": cases}, {}, (300.0,), 300.0)
 
     cube2 = _cube(n_s=6, n_d=30, seed=4)
     cube2.stockout[:, 20:, :] = False
@@ -138,32 +137,10 @@ def test_lgbm_features_ignore_hidden_hours_and_later_days() -> None:
     cube2.sales[:, 26:, :] *= 1000  # every later day
     cases.true[:] = 999.0
     hist2 = history_means(cube2, set(range(30)))
-    out2 = engine.run_pass(cube2, hist2, {"B": cases}, None, (300.0,), 300.0)
+    out2 = engine.run_pass(cube2, hist2, {"B": cases}, {}, (300.0,), 300.0)
     np.testing.assert_array_equal(out1.rows["B"].X, out2.rows["B"].X)
     p1, p2 = out1.pre3["B"]["visible_share"][300.0], out2.pre3["B"]["visible_share"][300.0]
     np.testing.assert_allclose(p1.level, p2.level)
-
-
-# ---------- missed-demand estimate ----------
-
-
-def test_missed_estimate_uses_last_available_hour_only() -> None:
-    u = np.array([False] * 10 + [True] * 8)
-    obs = np.where(u, 0.0, 0.1)
-    obs[9] = 0.05  # partial sale in the run-out hour
-    cases = _one_case(obs, u)
-    expected = np.full((1, H), 0.2)
-    est = methods.Estimates(
-        "x",
-        obs[None, :],
-        obs[None, :].sum(1),
-        obs[None, :].sum(1),
-        obs[None, :].sum(1),
-        expected=expected,
-    )
-    assert methods.missed_estimate(cases, est)[0] == pytest.approx(0.15)
-    morning = _one_case(np.zeros(H), np.array([True] * 4 + [False] * 14))
-    assert methods.missed_estimate(morning, est)[0] == 0.0  # no hour before the gap
 
 
 # ---------- noise floor and sensitivity helpers ----------
