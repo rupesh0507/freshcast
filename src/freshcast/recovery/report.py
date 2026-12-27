@@ -593,3 +593,299 @@ def write(payload: dict[str, Any], reports_dir: Path) -> list[Path]:
     atomic_write_text(js, json.dumps(payload, indent=2, default=str) + "\n")
     atomic_write_text(md, render(payload))
     return [md, js]
+
+
+# ---------- final Test run ----------
+
+FINAL_NAMES = {
+    "1": "1 no recovery",
+    "2": "2 cell average",
+    "3": "3 profile x day factor",
+    "4": "4 LightGBM (comparison)",
+}
+TEST_LABELS = {"A": "Test A", "B": "Test B", "C": "Check C (real days)"}
+
+
+def _ov(block: dict[str, Any] | None, test: str, key: str) -> dict[str, Any] | None:
+    got = ((block or {}).get(test) or {}).get(key)
+    return got if isinstance(got, dict) else None
+
+
+def _tune_vs_test(p: dict[str, Any]) -> list[str]:
+    res, ref = p["results"], (p.get("tune_reference") or {}).get("methods", {})
+    rows = []
+    for m in ("2", "3", "4", "1"):
+        if m not in res["A"]["methods"]:
+            continue
+        label = FINAL_NAMES[m] + (" **(selected)**" if m == p["selected"] else "")
+        for t in ("A", "B", "C"):
+            if m not in res[t]["methods"]:
+                continue
+            o = res[t]["methods"][m]["overall"]
+            r = ref.get(m, {})
+            rows.append(
+                [
+                    label,
+                    TEST_LABELS[t],
+                    _v(_ov(r, t, "wape")),
+                    _e(o.get("wape")),
+                    _v(_ov(r, t, "bias")),
+                    _e(o.get("bias")),
+                    _v(_ov(r, t, "coverage80")),
+                    _e(o.get("coverage80")),
+                    _e(res[t]["pairs"].get(f"{m}-2")) if t != "C" else "",
+                ]
+            )
+    hdr = [
+        "method",
+        "test",
+        "WAPE Tune",
+        "WAPE Test",
+        "bias Tune",
+        "bias Test",
+        "80% coverage Tune",
+        "80% coverage Test",
+        "Test WAPE minus method 2",
+    ]
+    return fmt.table(hdr, rows)
+
+
+def _missed(t: dict[str, Any] | None) -> str:
+    if not t:
+        return "n/a"
+    return "all met" if t["all_met"] else ", ".join(t["missed"])
+
+
+def _final_targets(p: dict[str, Any]) -> list[str]:
+    ref = (p.get("tune_reference") or {}).get("targets", {})
+    rows = [[FINAL_NAMES[m], _missed(ref.get(m)), _missed(t)] for m, t in p["targets"].items()]
+    return fmt.table(["method", "Tune: missed", "Test: missed"], rows)
+
+
+def render_final(p: dict[str, Any]) -> str:
+    gate, res = p["gate"], p["results"]
+    dirty = " (uncommitted changes)" if p["code"].get("dirty") else ""
+    ref = p.get("tune_reference")
+    ref_line = (
+        f"Tune values from `reports/demand_recovery.json` (code `{ref['code']['commit'][:7]}`)."
+        if ref
+        else "Tune reference not found."
+    )
+    c_rows = [
+        [
+            FINAL_NAMES[m],
+            _e(s["overall"].get("wape")),
+            _e(s["overall"].get("bias")),
+            _e(s["overall"].get("coverage80")),
+        ]
+        for m, s in res["C"]["methods"].items()
+    ]
+    lines = [
+        "# FreshCast demand recovery: FINAL Test run",
+        "",
+        f"**{p['stage']}.** Series: {p['n_series']:,}. Code `{p['code']['commit'][:7]}`{dirty}. "
+        "Train split only (Test = the last 14 train days); eval was not read. Run once.",
+        "",
+        "Method 3 was selected on Tune (ADR 0003) with frozen settings "
+        f"{p['method3_settings']}; these results cannot change the selection.",
+        "",
+        "## Tune vs Test (95% CI on Test, store bootstrap)",
+        "",
+        ref_line,
+        "",
+        *_tune_vs_test(p),
+        "",
+        "**Gate (method 3 beats method 2 on WAPE in both tests): "
+        f"{'PASSED' if gate['passed'] else 'FAILED'}** "
+        f"(A: {gate['method3_beats_method2']['A']}, B: {gate['method3_beats_method2']['B']}).",
+        "",
+        "## Original targets (met or missed)",
+        "",
+        "Beat method 2 on WAPE (CI below 0); bias within +/-5%; 80% coverage 75-85%, in Test A "
+        "and Test B.",
+        "",
+        *_final_targets(p),
+        "",
+        "## Check C on real stockout days (raw)",
+        "",
+        f"Cases: {res['C']['counts']['test_cases']:,} (in-stock hours ending >= 3 h before the "
+        "first real stockout, hidden and recovered). Coverage = the 80% range for the day "
+        "contains observed sales plus the hidden hours' real sales.",
+        "",
+        *fmt.table(["method", "WAPE", "bias", "80% coverage"], c_rows),
+        "",
+        "## Breakdowns (Test)",
+        "",
+    ]
+    meths = tuple(m for m in ("2", "3", "4") if m in res["A"]["methods"])
+    for t, g, title in (
+        ("A", "start_hour", "Test A by first hidden hour"),
+        ("B", "pattern", "Test B by pattern"),
+        ("A", "demand_type", "Test A by demand type"),
+        ("B", "demand_type", "Test B by demand type"),
+        ("A", "category", "Test A by category"),
+        ("C", "category", "Check C by category"),
+        ("A", "discount_zero_segment", "Test A by discount zero segment"),
+        ("B", "data_tier", "Test B by data tier"),
+    ):
+        lines += [f"{title}:", "", *_by(p, t, g, meths), ""]
+    m4 = p.get("method4") or {}
+    m4_line = (
+        f"- Frozen objective {m4.get('objective')}, {m4.get('trees')} trees, "
+        f"{m4.get('train_rows', 0):,} training rows (fully in-stock pre-Test days except "
+        f"Tune); conformal calibrated on {m4.get('calibration_cases', 0):,} Tune cases."
+        if m4
+        else "- Method 4 was not run."
+    )
+    cal = p["calibration"]
+    lines += [
+        "## Method 4 refit (comparison only)",
+        "",
+        m4_line,
+        "",
+        "## Calibration and resources",
+        "",
+        f"- Test A start hours: KS {cal['ks_expected_on_pre_test']:.3f} expected on pre-Test "
+        f"days; realised Test fake vs real pre-Test {cal['ks_fake_test_vs_real_pre_test']:.3f}.",
+        f"- Run time (s): {p['runtime_seconds']}; peak RSS {p['peak_rss_mb']:,} MB.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_final(payload: dict[str, Any], reports_dir: Path) -> list[Path]:
+    js = reports_dir / "demand_recovery_final.json"
+    md = reports_dir / "demand_recovery_final.md"
+    if js.exists():
+        raise FileExistsError(f"{js} exists: the Test window is used once")
+    atomic_write_text(md, render_final(payload))
+    atomic_write_text(js, json.dumps(payload, indent=2, default=str) + "\n")
+    return [md, js]
+
+
+# ---------- recovery on real stockouts ----------
+
+
+def _grp_rows(g: dict[str, dict[str, float]], keys: list[str]) -> list[list[Any]]:
+    rows = []
+    for k in keys:
+        v = g[k]
+        count = v.get("series_days", v.get("flagged_hours", 0.0))
+        row: list[Any] = [
+            k,
+            f"{int(count):,}",
+            f"{v.get('observed_flagged', 0.0):,.1f}",
+            f"{v['unmet_m3']:,.1f}",
+        ]
+        row += [f"{v[f'unmet_m{m}']:,.1f}" for m in ("2", "4") if f"unmet_m{m}" in v]
+        rows.append(row)
+    return rows
+
+
+def _label_rows(by: dict[str, Any]) -> list[list[Any]]:
+    rows = []
+    for name in ("category", "late_stockout", "short_history"):
+        g = by.get(f"label_{name}", {})
+        keys = sorted(g)
+        for k, r in zip(keys, _grp_rows(g, keys), strict=True):
+            rows.append([f"{name} = {k}", *r[1:]])
+    return rows
+
+
+def render_recovery(p: dict[str, Any]) -> str:
+    u, sd, ch, ob = p["unmet"], p["series_days"], p["checks"], p["observed_sales"]
+    dirty = " (uncommitted changes)" if p["code"].get("dirty") else ""
+    rng = u["range_pct_of_all_observed"]
+    pct_rows = [
+        [
+            NAMES.get(m, m) + (" **(used)**" if m == "3" else " (range only)"),
+            f"{u['total'][m]:,.1f}",
+            fmt.pct(u["pct"][m]["of_all_observed_sales"]),
+            fmt.pct(u["pct"][m]["of_observed_sales_on_stockout_days"]),
+        ]
+        for m in u["methods_in_range"]
+    ]
+    by = p["by"]
+    cats = sorted(by.get("category", {}), key=lambda k: -by["category"][k]["unmet_m3"])
+    hours = sorted(by.get("hour", {}), key=int)
+    hdr_g = ["group", "series-days", "observed (flagged hours)", "unmet m3", "unmet m2", "unmet m4"]
+    nr = sd["not_recovered"]
+    lines = [
+        "# FreshCast hidden demand recovery on real train stockouts",
+        "",
+        f"Method **3** (frozen settings {p['method3_settings']}). Code "
+        f"`{p['code']['commit'][:7]}`{dirty}. Series {p['n_series']:,}, days {p['days'][0]} to "
+        f"{p['days'][1]} (train only). Final Test gate: passed (run "
+        f"{p['final_gate']['run_at_utc'][:19]}).",
+        "",
+        "## Estimated unmet demand",
+        "",
+        "Unmet demand = recovered minus observed sales in flagged hours 05:00-22:59. Method 3: "
+        f"**{fmt.pct(u['pct']['3']['of_all_observed_sales'])} of all observed train sales** "
+        f"(modelled hours); range across methods {', '.join(u['methods_in_range'])}: "
+        f"{fmt.pct(rng[0])} to {fmt.pct(rng[1])}. Sales are normalised, not units or money.",
+        "",
+        *fmt.table(
+            ["method", "unmet total", "% of all observed sales", "% of observed on stockout days"],
+            pct_rows,
+        ),
+        "",
+        f"Observed sales: all modelled hours {ob['all_modelled_hours']:,.1f}; on stockout "
+        f"series-days (non-NOS) {ob['stockout_series_days_non_nos']:,.1f}; in the flagged "
+        f"hours of recovered series-days {ob['flagged_hours_recovered']:,.1f}.",
+        "",
+        "## Series-days",
+        "",
+        f"- With any flagged modelled hour: {sd['with_any_flagged_modelled_hour']:,}.",
+        f"- Recovered: {sd['recovered']:,}.",
+        f"- Not recovered: {nr['possibly_not_on_sale']:,} 'possibly not on sale' (modelling "
+        "rule 6: the item may not have been offered); "
+        f"{nr['no_history']:,} with no as-of in-stock history for the series (method 3 has no "
+        "level to scale, so the estimate equals observed sales).",
+        "",
+        "## By confidence label",
+        "",
+        f"Low confidence = category in {p['low_confidence_categories']}, or first hidden hour "
+        "20:00 or later, or one of the first 14 train days (ADR 0003). A label only.",
+        "",
+        *fmt.table(hdr_g, _grp_rows(by.get("label", {}), sorted(by.get("label", {})))),
+        "",
+        *fmt.table(["reason", *hdr_g[1:]], _label_rows(by)),
+        "",
+        "## By category (largest unmet first)",
+        "",
+        *fmt.table(hdr_g, _grp_rows(by.get("category", {}), cats)),
+        "",
+        "## By hour (method 3; counts are flagged hours)",
+        "",
+        *fmt.table(
+            ["hour", "flagged hours", "observed", "unmet m3"],
+            _grp_rows(by.get("hour", {}), hours),
+        ),
+        "",
+        "## Checks",
+        "",
+        f"- In-stock hours changed: {ch['instock_hours_changed']:,} (must be 0).",
+        f"- Estimates below observed sales: {ch['below_observed']:,} (must be 0).",
+        f"- Hours checked: {ch['hours_checked']:,}. **{'PASSED' if ch['passed'] else 'FAILED'}**.",
+        f"- Eval read: {ch['eval_read']} ({ch['eval_note']}).",
+        "",
+        "## Limits",
+        "",
+        "- Real 80% ranges covered about 66% on Tune Check C (method 3: 65.7%), not 80%: "
+        "treat the ranges as too narrow on real stockout days.",
+        "- Demand lost inside the run-out hour is not included (its estimate failed; ADR 0003).",
+        "- Shoppers may buy substitutes, so unmet demand for one item is not all lost sales.",
+        "",
+        f"Outputs: {', '.join(p['outputs'])}. Run time {p['runtime_seconds']} s; peak RSS "
+        f"{p['peak_rss_mb']:,} MB.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_recovery(payload: dict[str, Any], reports_dir: Path) -> list[Path]:
+    js, md = reports_dir / "recovery.json", reports_dir / "recovery.md"
+    atomic_write_text(js, json.dumps(payload, indent=2, default=str) + "\n")
+    atomic_write_text(md, render_recovery(payload))
+    return [md, js]

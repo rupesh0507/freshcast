@@ -124,14 +124,39 @@ def evaluate_recovery_cmd(
     series_sample: int | None = typer.Option(None, help="Deterministic sample of N series."),
     final: bool = typer.Option(False, help="Final, one-time Test run."),
 ) -> None:
-    """Score demand-recovery methods on fake stockouts (TRAIN split only)."""
-    from freshcast.recovery.evaluate import run_evaluation
-    from freshcast.recovery.report import write
+    """Score demand-recovery methods on fake stockouts (TRAIN split only).
 
+    `--window test --final` is the one-time Test run (methods 1-4, ADR 0003); it is refused
+    if its report already exists."""
     settings = get_settings()
     wanted = tuple(m.strip() for m in methods.split(","))
-    payload = run_evaluation(settings, window, wanted, series_sample, final)
-    for p in write(payload, settings.reports_dir):
+    if final:
+        from freshcast.recovery.final import run_final
+        from freshcast.recovery.report import write_final
+
+        if window != "test":
+            raise typer.BadParameter("--final is only for --window test")
+        payload = run_final(settings, wanted, series_sample)
+        paths = write_final(payload, settings.reports_dir)
+    else:
+        from freshcast.recovery.evaluate import run_evaluation
+        from freshcast.recovery.report import write
+
+        paths = write(run_evaluation(settings, window, wanted, series_sample), settings.reports_dir)
+    for p in paths:
+        typer.echo(f"report : {p}")
+
+
+@app.command("recover")
+def recover_cmd(
+    series_sample: int | None = typer.Option(None, help="Deterministic sample of N series."),
+) -> None:
+    """Recover hidden demand on real TRAIN stockouts with method 3 (after the final Test run)."""
+    from freshcast.recovery.recover import run_recover
+    from freshcast.recovery.report import write_recovery
+
+    settings = get_settings()
+    for p in write_recovery(run_recover(settings, series_sample), settings.reports_dir):
         typer.echo(f"report : {p}")
 
 

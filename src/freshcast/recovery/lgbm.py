@@ -12,9 +12,11 @@ binned by predicted hidden total (weighted quantiles when weights are given).
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -24,6 +26,7 @@ from freshcast.recovery.cube import Cube
 from freshcast.recovery.fake import Cases
 from freshcast.recovery.methods import INTERVAL, Estimates, apply_rules
 from freshcast.recovery.state import DayStats
+from freshcast.storage.files import atomic_write_text, tmp_sibling
 
 F64 = npt.NDArray[np.float64]
 F32 = npt.NDArray[np.float32]
@@ -311,3 +314,60 @@ def estimate(model: TrainedModel, cases: Cases, rows: Rows, name: str = "4_light
     est = apply_rules(cases, expected, lo, hi, name)
     est.expected = expected
     return est
+
+
+def train_fixed(train_rows: Rows, y_train: F64, objective: str, n_trees: int) -> TrainedModel:
+    """Refit with settings frozen on Tune (no hold-out left, so no early stopping)."""
+    import lightgbm as lgb
+
+    params = (
+        BASE_PARAMS
+        | {"objective": objective.split("_", maxsplit=1)[0]}
+        | dict(OBJECTIVES)[objective]
+    )
+    t0 = time.perf_counter()
+    booster = lgb.train(params, _dataset(train_rows, y_train), num_boost_round=n_trees)
+    gain = booster.feature_importance(importance_type="gain")
+    return TrainedModel(
+        objective=objective,
+        booster=booster,
+        best_iteration=n_trees,
+        holdout_wape={},
+        train_seconds=time.perf_counter() - t0,
+        train_rows=len(y_train),
+        feature_gain=dict(zip(FEATURES, map(float, gain / max(gain.sum(), 1e-12)), strict=True)),
+    )
+
+
+def save(model: TrainedModel, path: Path) -> None:
+    """Booster text file plus a JSON sidecar (objective, trees, conformal bins), atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = tmp_sibling(path)
+    model.booster.save_model(str(tmp), num_iteration=model.best_iteration)
+    tmp.replace(path)
+    meta = {
+        "objective": model.objective,
+        "best_iteration": model.best_iteration,
+        "bin_edges": model.bin_edges.tolist(),
+        "bin_q": model.bin_q.tolist(),
+        "features": list(FEATURES),
+    }
+    atomic_write_text(path.with_suffix(".json"), json.dumps(meta, indent=2) + "\n")
+
+
+def load(path: Path) -> TrainedModel:
+    import lightgbm as lgb
+
+    meta = json.loads(path.with_suffix(".json").read_text())
+    if meta["features"] != list(FEATURES):
+        raise ValueError(f"{path} was saved with different features")
+    return TrainedModel(
+        objective=meta["objective"],
+        booster=lgb.Booster(model_file=str(path)),
+        best_iteration=int(meta["best_iteration"]),
+        holdout_wape={},
+        train_seconds=0.0,
+        train_rows=0,
+        bin_edges=np.asarray(meta["bin_edges"], dtype=np.float64),
+        bin_q=np.asarray(meta["bin_q"], dtype=np.float64),
+    )
