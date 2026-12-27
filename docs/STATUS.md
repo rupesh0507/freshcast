@@ -76,7 +76,21 @@ started.
   - **Trend:** implied demand in June was 1.069× May (CI 1.064–1.074), on in-stock hours only.
     The weekly index rises to 1.188× the 15 Apr base week in the week of 17 June.
 
+- **ADR 0004 additions** (commit `d5e2807`, before any forecast results): the scoring tilt
+  between arms b and c, the "clear" vs "inconclusive" wording, and the rule that the June trend
+  is not assumed to continue. The CI rule was added to CLAUDE.md in the same commit.
+- **M4.2 done** (code `2a83614`; report `docs/results/module4/forecast_baselines.md`).
+  - **Best baseline: `ma7_c`,** the 7-day moving average on recovered demand. Pooled pinball on
+    the comparison folds is 11.80% (CI 11.70–11.92).
+  - **Next best: `ma7_b`, at 11.98%.** It is worse than `ma7_c` by 0.17 points (CI 0.15–0.19),
+    and better in only 1 of the 3 folds.
+  - **Fully in-stock vs partial days disagree on c vs b.** c is better on fully in-stock days
+    (11.92% vs 12.60%) and b is better on partial days (11.34% vs 11.69%). This is the tilt
+    ADR 0004 predicted, so for the baselines, c vs b is inconclusive.
+  - **Raw arm a is clearly worse:** `ma7_a` 12.95%, with bias −17.2%.
+  - **Scoring-bias test:** the claim holds against c (shift(a) − shift(c) = −0.05 points,
+    CI −0.06 to −0.03). Against b it does not hold, so it is an assumption there.
+
 ## Next step
 
-**M4.2 waits for the project owner:** folds, scoring with the bias test, and the baselines on
-all three targets.
+**M4.3 waits for the project owner:** LightGBM on arms a, b and c.
