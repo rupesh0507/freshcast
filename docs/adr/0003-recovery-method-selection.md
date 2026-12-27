@@ -216,3 +216,84 @@ C gap is the check on what remains.
   show small sales (Module 2, Q4: 0.081× in-stock sales), and flags can switch off and back on
   within the day. After a fake run-out, sales are zero and stay hidden.
 - Test is still used once, at the end, with `--final`.
+
+## Outcome on Tune and final decision (2026-12-27, before the Test window was used)
+
+The source for this section is `reports/demand_recovery.json` (Tune, code `e64f5b2`).
+
+### What happened on Tune
+
+- **4b failed its weight check, so 4b and unweighted 4b were not trained.** Weighting made two
+  covariates worse (mean absolute imbalance over hours, unweighted → weighted):
+  - log expected demand: 0.0033 → 0.0182;
+  - holiday share: 0.0038 → 0.0106.
+
+  Category improved, from 0.0388 to 0.0240.
+- **Method 3 passes a) and b):**
+  - a) Test A WAPE minus method 2: −0.71 points (CI −0.88 to −0.53); Test B: −1.52 points
+    (CI −1.60 to −1.44);
+  - b) Test A bias −4.96% (CI −5.71% to −4.21%).
+- **Method 3 misses c).** Its C gap is −16.5 points (CI −17.2 to −15.8) on the ~30% version.
+  It is reported as a miss.
+
+### Decision (project owner)
+
+**Method 3 is selected through the fallback.** Among candidates passing a) and b), it has the
+smaller absolute C gap. It is the only such candidate, since 4b was not trained.
+
+- **The weights are not recalibrated, and 4b is not trained.** No method, setting or target
+  changes.
+- **Method 3's settings are frozen:** k = 100, kappa = 3.0, c = 0.1, visible-share history.
+
+### Simulated C is not a valid pass/fail test
+
+It mixes two effects:
+
+- **Quiet days.** Test A days are fully in-stock days, which sell 0.891× their expected demand.
+  Quiet days alone explain about 1/0.891 − 1 ≈ **+12%**.
+- **A second selection effect.** Items that sell out later had slower mornings. On the ~45%
+  version, method 2, which uses no same-day sales, shows **+18.6%**, so quiet days alone do not
+  explain it.
+
+The C gap is still reported for information. It is no longer a pass/fail criterion.
+
+### Other decisions
+
+- **Future work:** unweighted training on the wider days (all non-NOS days). It was not run.
+- **Test results will not change the method, whatever they show.** The Test run reports
+  results; it does not select. There is one gate: if method 3 does not beat method 2 on WAPE in
+  both Test A and Test B (CI excluding 0), recovery is not run, and the project owner decides.
+
+### Low-confidence label (fixed now from Tune, a label only, no rows removed)
+
+A recovered series-day is labelled low confidence if any of these holds:
+
+1. **Category.** Its first-level category has 300 or more Tune Test A cases, and method 3's
+   absolute Tune Test A bias is above 25%. That gives categories **5** (−30.0%), **7** (+25.6%),
+   **15** (−60.4%), **16** (+26.3%), **22** (−25.05%, just over the line) and **23**
+   (−27.7%). Category 17 (−40.0%) has only 283 cases, so it is not labelled.
+2. **Late stockout.** The stockout's first hidden (flagged) hour is 20:00 or later.
+3. **Short history.** The day is one of the first 14 train days, which have less than the
+   minimum as-of history.
+
+### Final Test run (`evaluate-recovery --window test --final`, once)
+
+- **Methods:** 1, 2, 3 and 4. Method 4 is a comparison only. The hazard model, 3f and simulated
+  C are not run.
+- **What is refit.** "Refit on Fit + Tune" means every pre-Test window moves forward by 14 days.
+  The pre-Test days are Fit + Tune (28 Mar–11 Jun).
+  - **Methods 2 and 3** use as-of history up to the day before each case, so they see Fit and
+    Tune automatically. Method 3's settings are frozen as above.
+  - **Method 4** keeps its settings from Tune: objective tweedie_1.5 and 333 trees, with no early
+    stopping because there is no hold-out left. It is trained on fully in-stock pre-Test days
+    (day ≥ 14), except the last 14 (= Tune). Its conformal intervals are calibrated on Test A
+    and B cases built on Tune days.
+  - **Fake stockouts.** Test A's stock calibration is fit on pre-Test days; Test B's donors are
+    pre-Test days.
+- **What is reported:**
+  - Tests A and B;
+  - raw Check C, with 80% interval coverage;
+  - the breakdowns;
+  - the original targets, met or missed.
+- **A guard stops a second final run:** the command refuses if
+  `reports/demand_recovery_final.json` already exists.
