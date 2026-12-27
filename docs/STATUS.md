@@ -46,7 +46,15 @@ started.
    the recovered totals are more likely low than high.
 5. **Demand inside the run-out hour** is not recovered.
 
+- **Module 3 accepted by the project owner, with these doc fixes (commit `145ef09`):**
+  - the run-once record and copies of the final and recovery reports are committed in
+    `docs/results/module3/`;
+  - the model card and README now state that the range is a spread across methods, not a CI;
+  - they also note that bias fell from Tune to Test, that method 2's handling of missing
+    history explains half the gap between methods 3 and 2, and that the category label did not
+    replicate on Test.
+
 ## Next step
 
-**Module 4 (forecasting), only when the project owner starts it.** It would use the recovered
-demand in `data/recovered/<rev>/`, with the low-confidence label and the limits above.
+**The Module 4 plan, `docs/plans/module_4.md` (a DRAFT), is waiting for the project owner's
+approval.** No Module 4 code has been written.
