@@ -162,16 +162,20 @@ def forecast_rows(fold: Fold, target: F64, kind: str) -> F64:
 # ---------- scoring ----------
 
 
-def row_scores(truth: F64, q: F64, share: F64) -> dict[str, F64]:
-    """Per-row sums. q is (3, N) daily demand; it is multiplied by the in-stock share."""
+def row_scores(truth: F64, q: F64, share: F64, mean: F64 | None = None) -> dict[str, F64]:
+    """Per-row sums. q is (3, N) daily-demand quantiles and `mean` the (N,) mean forecast, both
+    multiplied by the in-stock share. WAPE uses P50; bias uses the MEAN forecast (ADR 0004);
+    bias_p50 is kept for comparison. Without `mean`, the mean is P50 (the baselines' point)."""
     qs = q * share[None, :]
+    m = (q[1] if mean is None else mean) * share
     pin = np.zeros(len(truth))
     for k, tau in enumerate(QUANTILES):
         u = truth - qs[k]
         pin += np.maximum(tau * u, (tau - 1) * u)
     return {
         "abs": np.abs(qs[1] - truth),
-        "err": qs[1] - truth,
+        "err": m - truth,
+        "err_p50": qs[1] - truth,
         "pin": pin,
         "cov": ((qs[0] <= truth + 1e-12) & (truth <= qs[2] + 1e-12)).astype(float),
         "y": truth,
@@ -198,6 +202,7 @@ def summarise(store: I64, sc: dict[str, F64], mask: B, with_ci: bool = True) -> 
         "pinball": ("pin", "y3"),
         "wape": ("abs", "y"),
         "bias": ("err", "y"),
+        "bias_p50": ("err_p50", "y"),
         "coverage80": ("cov", "one"),
     }
     out: dict[str, Any] = {"rows": int(mask.sum()), "truth_total": float(sub["y"].sum())}

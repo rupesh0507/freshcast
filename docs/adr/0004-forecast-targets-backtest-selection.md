@@ -186,3 +186,100 @@ is chosen.
   divided by (3 × Σ truth). It is scale-free, like WAPE.
 - **Scored rows:** non-NOS series-days in the 7 days after the origin, with at least one
   in-stock hour. A day with no in-stock hour has no truth to score.
+
+## Additions before any LightGBM results (2026-12-27, after M4.2)
+
+The selection rules are unchanged. **The best baseline is `ma7_c`** (M4.2, accepted).
+
+### 1. Correction to the M4.2 wording
+
+"Raw sales is clearly worst" was too strong:
+
+- **Raw (arm a) is worst overall and on partial days.** For `ma7_a` vs `ma7_c`, pinball loss is
+  14.23% vs 11.69% on partial days.
+- **Raw is best on fully in-stock days**, at 11.70% vs 11.92% for `ma7_c`.
+
+Fully in-stock days are quieter than average, which favours a lower forecast. So c vs a is also
+a split result. The "clear only if both groups agree" wording now applies to **c vs a as well as
+c vs b**, and the baseline report shows both.
+
+### 2. Which forecast each metric uses
+
+- **WAPE uses P50,** the median forecast.
+- **Bias uses the MEAN forecast,** not P50. Sales are skewed, so the median is usually below
+  the mean. A median-based bias would make a good model look too low and fail the ±5% rule.
+- **Pinball loss and coverage** use P10, P50 and P90.
+
+**For the baselines, the mean forecast is their point forecast,** which was also their P50, so
+their bias does not change. The corrected report shows the old and new values side by side, and
+the pinball ranking is unchanged. **LightGBM gets a separate mean model** (squared-error loss),
+and its bias is measured on that model.
+
+### 3. LightGBM design and search (fixed now, before any LightGBM result)
+
+**Same model for every arm.** Arms a, b and c and the secondary arm share the same features,
+settings, training rows and scored rows. Only the training label differs: the secondary arm
+adds lag features built from recovered demand.
+
+**Training rows for origin o:**
+
+- **Pseudo-origins:** o − 7, o − 14, o − 21 and o − 28. Each has horizons 1–7.
+- **Label days:** o′ + h, so **every label falls on or before o**.
+- **NOS days:** label days that are "possibly not on sale" are dropped.
+
+**Label = target ÷ level.** The level is raw sales over the 28 days to the pseudo-origin, plus
+0.05. The same level is used for every arm. Predictions are multiplied back by the level.
+
+**Features at the pseudo-origin o′ for target day f.** Each uses data up to o′ only, or
+calendar data known ahead:
+
+- **Calendar and plans:** the horizon; the weekday and holiday flag of f; the discount status
+  and activity flag of f, treated as planned; the category.
+- **Raw sales:** the level; the 7- and 28-day means; the last day; the same weekday 1 and 2
+  weeks back; the 28-day standard deviation; the trend (7-day ÷ 28-day mean); the share of zero
+  days. The level-dependent ones are also given as ratios to the level.
+- **Stock:** the share of days with a stockout and the mean flagged hours per day, each over 7
+  and 28 days; in-stock hours on o′; whether o′ was "possibly not on sale".
+- **Secondary arm only:** the recovered 7- and 28-day means and the same weekday last week, as
+  ratios to the level.
+
+**Models per arm and origin:**
+
+- **Quantiles:** P10, P50 and P90 (quantile loss), plus one mean model (squared error).
+- **No calibration.** Ranges are used as trained, and their coverage is reported.
+- **Crossing quantiles** are put back in order per row, and how often that was needed is
+  reported.
+
+**Search: 12 settings, chosen on the 28 May fold only.** The learning rate is 0.05.
+
+| setting | num_leaves | min_data_in_leaf | trees |
+|---|---|---|---|
+| 1–3 | 31 | 100 | 150 / 300 / 600 |
+| 4–6 | 63 | 200 | 150 / 300 / 600 |
+| 7–9 | 127 | 500 | 150 / 300 / 600 |
+| 10–12 | 255 | 1000 | 150 / 300 / 600 |
+
+The other settings are fixed: feature_fraction 0.8, bagging_fraction 0.8 (bagging_freq 1),
+lambda_l2 1.0, a fixed seed, deterministic mode and 8 threads.
+
+- **How the setting is chosen:** the lowest mean, over arms a, b and c, of overall pinball loss
+  on the 28 May fold. The tree count is a checkpoint of one 600-tree run.
+- **The mean model** uses the chosen setting.
+- **No second round of search** after the selection folds are seen.
+
+**Reported for each arm, pooled, per fold and per day type (holiday flag of the forecast day),
+with paired store-bootstrap CIs:**
+
+- comparisons with `ma7_c`;
+- c vs a, c vs b, and the secondary arm vs c, overall and for fully in-stock and partial days,
+  with the clear or inconclusive wording;
+- partial days whose arm b rule was "level", reported separately and not tuned for;
+- the discount/activity sensitivity run (arm c, without those two features);
+- top features, run time and peak memory.
+
+**Leakage test.** Change all data after the origin: sales, stock flags, NOS, recovered demand
+and every target. The forecasts must stay identical, and every label day must be on or before
+the origin.
+
+**Status after M4.3.** TiDE (M4.4) is still to come, so M4.3 reports whether LightGBM passes,
+and what the fallback would give if the selection were made now.

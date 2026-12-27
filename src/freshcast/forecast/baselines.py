@@ -29,11 +29,24 @@ from freshcast.validation.runner import code_version
 BIAS_TEST_BASELINE = "ma7"  # fixed before results (ADR 0004 additions)
 
 
+def arm_comparison(store: Any, fully: Any, x: dict[str, Any], y: dict[str, Any]) -> dict[str, Any]:
+    """Pinball(x) - pinball(y) on the same rows: overall, fully in-stock and partial days.
+    'clear' only if fully in-stock and partial days agree in direction (ADR 0004 additions)."""
+    out: dict[str, Any] = {}
+    for g, m in bt.group_masks(fully).items():
+        out[g] = bt.paired_pinball_diff(
+            store[m], {k: v[m] for k, v in x.items()}, {k: v[m] for k, v in y.items()}
+        )
+    same = np.sign(out["fully_in_stock"]["value"]) == np.sign(out["partial"]["value"])
+    out["wording"] = "clear" if same else "inconclusive"
+    return out
+
+
 def model_names() -> list[str]:
     return [f"{k}_{a}" for k in bt.BASELINES for a in bt.ARMS]
 
 
-def run_baselines(
+def run_baselines(  # noqa: PLR0915  (orchestration: one step per stage)
     settings: Settings,
     series_sample: int | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -111,6 +124,13 @@ def run_baselines(
                 ),
                 "folds_better_than_best": fold_wins,
             }
+        arm_cmp: dict[str, Any] = {}
+        for kind in bt.BASELINES:
+            c_sc = pooled_sc(f"{kind}_c")
+            arm_cmp[kind] = {
+                f"c_vs_{o}": arm_comparison(store_p, fully_p, c_sc, pooled_sc(f"{kind}_{o}"))
+                for o in ("a", "b")
+            }
         bias = bt.bias_test(cube, compare, profiles, targets, BIAS_TEST_BASELINE)
         same_rows = {
             str(f.origin_date): {"rows": f.meta["rows"], "share_sum": float(f.share.sum())}
@@ -139,6 +159,7 @@ def run_baselines(
         "per_fold": per_fold,
         "pooled_compare": pooled,
         "best_baseline": best,
+        "arm_comparisons": arm_cmp,
         "vs_best": vs_best,
         "bias_test": bias,
         "scored_rows_and_shares": same_rows,
@@ -214,6 +235,19 @@ def render(p: dict[str, Any]) -> str:
         for n in order
         for r in ("share", "level", "observed")
     ]
+    arm_rows = [
+        [
+            k,
+            f"c vs {o}",
+            _e(p["arm_comparisons"][k][f"c_vs_{o}"]["overall"]),
+            _e(p["arm_comparisons"][k][f"c_vs_{o}"]["fully_in_stock"]),
+            _e(p["arm_comparisons"][k][f"c_vs_{o}"]["partial"]),
+            p["arm_comparisons"][k][f"c_vs_{o}"]["wording"],
+        ]
+        for k in ("ma7", "ma28", "snaive")
+        for o in ("a", "b")
+    ]
+    bias_rows = [[n, _v(pc[n]["overall"]["bias_p50"]), _v(pc[n]["overall"]["bias"])] for n in order]
     b = p["bias_test"]
     fold_info = [
         [
@@ -251,8 +285,8 @@ def render(p: dict[str, Any]) -> str:
                     "pinball overall",
                     "pinball fully",
                     "pinball partial",
-                    "WAPE",
-                    "bias",
+                    "WAPE (P50)",
+                    "bias (mean)",
                     "80% cov. fully in stock",
                     "80% cov. partial",
                 ],
@@ -283,6 +317,25 @@ def render(p: dict[str, Any]) -> str:
             "## Partial days by arm b's rule on the scored day (pooled, reporting only)",
             "",
             *fmt.table(["baseline", "b rule", "rows", "pinball", "bias"], rule_rows),
+            "",
+            "## Arms compared within each baseline (pooled, paired, stores resampled)",
+            "",
+            "Pinball(c) - pinball(other) on the same rows; below 0 favours c. A result is "
+            "'clear' only if fully in-stock and partial days agree in direction, otherwise "
+            "'inconclusive' (ADR 0004). Fully in-stock days are quieter than average, which "
+            "favours a lower forecast (raw sales, arm a); partial days favour arm b, which is "
+            "built with the same in-stock share used in scoring.",
+            "",
+            *fmt.table(
+                ["baseline", "comparison", "overall", "fully in stock", "partial", "wording"],
+                arm_rows,
+            ),
+            "",
+            "Bias uses the mean forecast (ADR 0004). For these baselines the mean forecast is "
+            "their point forecast, which is also their P50, so bias is unchanged: old (P50) vs "
+            "new (mean) below.",
+            "",
+            *fmt.table(["baseline", "bias old (P50)", "bias new (mean)"], bias_rows),
             "",
             f"## Scoring-bias test ({b['baseline']}, {b['rows']:,} fully in-stock rows with a real "
             "stockout pattern copied on)",
