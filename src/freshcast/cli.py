@@ -194,3 +194,15 @@ def info() -> None:
 
 if __name__ == "__main__":  # pragma: no cover
     app()
+
+
+@app.command("build-panel")
+def build_panel_cmd(
+    series_sample: int | None = typer.Option(None, help="Deterministic sample of N series."),
+) -> None:
+    """Module 4 M4.1: daily panel (targets a, b, c) and the June trend check (TRAIN only)."""
+    from freshcast.forecast.run import run_panel, write
+
+    settings = get_settings()
+    for p in write(run_panel(settings, series_sample), settings.reports_dir):
+        typer.echo(f"report : {p}")
