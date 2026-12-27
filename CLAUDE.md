@@ -51,3 +51,15 @@ validation coverage gate (>= 85%) and the data/secret guard. It stops at the fir
 commits only if every step passes. **Never commit any other way**: an earlier commit slipped
 through with failing tests because pytest output was piped through `tail`, which hid its exit
 code.
+
+## CI after every push
+- **The last commit of each push must be green.** Earlier commits in the same push are covered
+  by it.
+- **ADR timing:** if an ADR must be recorded before results, commit it before the results
+  commit. It does not need its own CI run.
+- **What counts as green:** "completed successfully" for the whole run is enough. Per-job detail
+  is only needed when a run fails.
+- **How to check:** use the GitHub CLI with the owner's login (`gh auth status`, then
+  `gh run list`), not the anonymous API, which is rate limited. If `gh` is not logged in, ask
+  the owner to run `gh auth login`. Never ask for a token to be pasted.
+- **When to stop:** stop and ask if the last commit is red or its result cannot be seen.

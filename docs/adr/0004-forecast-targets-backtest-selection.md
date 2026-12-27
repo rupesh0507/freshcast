@@ -153,3 +153,36 @@ low-confidence recovered days.
 - M4.1 builds the daily panel (the targets for arms a, b and c, in-stock shares, labels) and
   checks the June trend. It produces no forecasts.
 - Every rule above is implemented with tests before any comparison is run.
+
+## Additions before any forecast results (2026-12-27, after M4.1)
+
+The selection rules above are unchanged. Nothing in this section changes which target or model
+is chosen.
+
+1. **The scoring tilts between arms.**
+   - **Partial days may favour arm b.** Arm b divides sales by the in-stock share, and scoring
+     multiplies the forecast by that share again.
+   - **Fully in-stock days may favour arm c.** These days are quieter than average, and c is
+     the lower target.
+2. **Wording for c vs b.** The result is called **"clear"** only if fully in-stock days and
+   partial days agree in direction. Otherwise it is called **"inconclusive"**. The rule in
+   section 6 still picks the target.
+3. **The June trend.** In M4.1, implied demand in June was 1.069× May. That rise supports the
+   Module 3 explanation for bias falling from Tune to Test, but does not prove it. Possible
+   causes, assuming the data is from China, are the Dragon Boat Festival (10 June) and the 618
+   shopping event. **The models must not assume the rise continues.** They adapt to recent
+   demand, so they lag, not extrapolate.
+
+**Reporting added for M4.2 (reporting only, no rule changes):**
+
+- **Every fold separately and pooled:** pinball loss, WAPE, bias and coverage, for fully
+  in-stock days, partial days and overall.
+- **28 May is the tuning fold.** It is shown, but left out of the pooled result used for
+  selection.
+- **Partial days are also split by arm b's rule** on the scored day: share, level or observed.
+- **Every arm and baseline uses the same scored rows and the same in-stock shares.** Shares come
+  only from data up to the origin day.
+- **Pinball loss** = Σ over rows and the quantiles 10%, 50% and 90% of the quantile loss,
+  divided by (3 × Σ truth). It is scale-free, like WAPE.
+- **Scored rows:** non-NOS series-days in the 7 days after the origin, with at least one
+  in-stock hour. A day with no in-stock hour has no truth to score.
