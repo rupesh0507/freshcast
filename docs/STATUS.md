@@ -54,7 +54,29 @@ started.
     history explains half the gap between methods 3 and 2, and that the category label did not
     replicate on Test.
 
+## Module 4 (in progress)
+
+- **Plan approved with changes.** The rules are fixed in ADR 0004 (commit `a76db07`, before
+  any Module 4 result):
+  - three LightGBM arms: a raw, b simple fix (minimum share 0.2), c recovered;
+  - baselines run on all three targets;
+  - coverage judged on fully in-stock days only;
+  - tuning on the 28 May origin; selection on 4, 11 and 18 June, needing a pooled CI below 0
+    and a win in 2 of the 3 folds;
+  - the fallback rule;
+  - a test of the scoring-bias claim;
+  - leakage rules;
+  - low-confidence variants that change training rows only.
+- **M4.1 done** (code `8f7c37c`; report `docs/results/module4/forecast_panel.md`).
+  - **Daily panel:** 4,500,000 series-days, 16,375 of them NOS with no target. All checks are
+    0.
+  - **Targets vs raw:** b is 1.250× raw and c is 1.198× raw overall; on partial days, b is
+    1.483× and c is 1.384×.
+  - **The b rules used:** share 4,237,179 days, level 241,458, observed 4,988.
+  - **Trend:** implied demand in June was 1.069× May (CI 1.064–1.074), on in-stock hours only.
+    The weekly index rises to 1.188× the 15 Apr base week in the week of 17 June.
+
 ## Next step
 
-**The Module 4 plan, `docs/plans/module_4.md` (a DRAFT), is waiting for the project owner's
-approval.** No Module 4 code has been written.
+**M4.2 waits for the project owner:** folds, scoring with the bias test, and the baselines on
+all three targets.
