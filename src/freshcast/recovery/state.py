@@ -82,15 +82,24 @@ class HistoryState:
         p = w * own + (1 - w) * cat
         return np.asarray(p / p.sum(axis=1, keepdims=True))
 
+    def _visible(self, t: int, k: float) -> tuple[F64, F64, F64]:
+        use_t = self.cnt[t].sum(axis=1) >= MIN_TYPE_OBS
+        num = np.where(use_t[:, None], self.num[t], self.num.sum(axis=0))
+        cnt = np.where(use_t[:, None], self.cnt[t], self.cnt.sum(axis=0))
+        cat = self._cat_profile(num, cnt)
+        p = self._shrink(num / np.maximum(cnt, 1), cnt > 0, cnt.sum(axis=1), cat, k)
+        return num, cnt, p
+
+    def profile_for_type(self, t: int, k: float) -> F64:
+        """Visible-share hourly profile for day type t from the days added so far (< next_day).
+        Used by Module 4 to fix in-stock shares at a forecast origin."""
+        return self._visible(t, k)[2]
+
     def day_stats(self, d: int, k: float, version: str = "visible_share") -> DayStats:
         self._check(d)
         t = int(self.cube.day_type[d])
         if version == "visible_share":
-            use_t = self.cnt[t].sum(axis=1) >= MIN_TYPE_OBS
-            num = np.where(use_t[:, None], self.num[t], self.num.sum(axis=0))
-            cnt = np.where(use_t[:, None], self.cnt[t], self.cnt.sum(axis=0))
-            cat = self._cat_profile(num, cnt)
-            p = self._shrink(num / np.maximum(cnt, 1), cnt > 0, cnt.sum(axis=1), cat, k)
+            num, cnt, p = self._visible(t, k)
             denom = (cnt * p).sum(axis=1)
             level = np.where(denom > 0, num.sum(axis=1) / np.where(denom > 0, denom, 1), 0.0)
             return DayStats(level=level, profile=p)

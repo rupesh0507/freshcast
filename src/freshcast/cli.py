@@ -206,3 +206,15 @@ def build_panel_cmd(
     settings = get_settings()
     for p in write(run_panel(settings, series_sample), settings.reports_dir):
         typer.echo(f"report : {p}")
+
+
+@app.command("backtest-baselines")
+def backtest_baselines_cmd(
+    series_sample: int | None = typer.Option(None, help="Deterministic sample of N series."),
+) -> None:
+    """Module 4 M4.2: baselines on targets a, b, c, scored per fold on in-stock hours (TRAIN)."""
+    from freshcast.forecast.baselines import run_baselines, write
+
+    settings = get_settings()
+    for p in write(run_baselines(settings, series_sample), settings.reports_dir):
+        typer.echo(f"report : {p}")
